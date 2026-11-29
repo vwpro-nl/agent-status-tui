@@ -9,10 +9,9 @@ rate-limit evidence, and renders one row per agent in a shared table.
 
 - Python standard library only. No third-party runtime or test dependencies.
 - Read-only with respect to every provider's data. The only outbound network
-  calls are the dashboard's Z.ai adapter's bounded `GET`s to Z.ai's
-  monitoring endpoints (`/api/monitor/usage/quota/limit` and
-  `/api/monitor/usage/model-usage`), throttled to at most one fetch per
-  5 minutes with a longer back-off after HTTP 429. Keepalive makes no
+  call is the dashboard's Z.ai adapter's one bounded `GET` to Z.ai's
+  monitoring endpoint `/api/monitor/usage/quota/limit`, throttled to at most
+  one fetch per 5 minutes with a longer back-off after HTTP 429. Keepalive makes no
   network calls of its own and never touches Z.ai; there is no other
   network access anywhere in the project.
 - `~/.codex/auth.json` and `~/.claude/.credentials.json` are never opened.

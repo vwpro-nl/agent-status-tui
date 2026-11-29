@@ -1,21 +1,23 @@
 """Z.ai (GLM Coding Plan) adapter.
 
-Z.ai has no local session evidence, so every value comes from two read-only
-monitoring endpoints that Z.ai's own coding-plan usage plugin uses. They are
-not part of the documented public API and may change without notice:
+Z.ai has no local session evidence, so every value comes from one read-only
+monitoring endpoint that Z.ai's own coding-plan usage plugin uses. It is not
+part of the documented public API and may change without notice:
 
 * ``GET /api/monitor/usage/quota/limit`` -- the plan's quota windows. A
   window entry has type ``TOKENS_LIMIT`` (older responses) or
   ``CREDIT_LIMIT`` (seen live on the Lite plan, 2026-11): the one with
   ``number == 5`` (``unit`` 3, hours) is the 5-hour window, the other one
-  (``unit`` 6, ``number`` 1: one week) is the weekly window. ``TIME_LIMIT`` /
-  ``MCP_LIMIT``, when present, is the monthly MCP quota. Often only
-  ``percentage`` and ``nextResetTime`` are filled.
-* ``GET /api/monitor/usage/model-usage?startTime=..&endTime=..`` -- request
-  and token totals for a local-time range ("today" and "this month").
+  (``unit`` 6, ``number`` 1: one week) is the weekly window. Other entries
+  (``TIME_LIMIT`` / ``MCP_LIMIT``, the monthly MCP quota) are ignored. Often
+  only ``percentage`` and ``nextResetTime`` are filled.
 
-These are monitoring calls, not model calls; Z.ai does not state whether
-they count against the coding quota (they are not expected to).
+The row has the same shape as the other agents' rows (5h, reset, week,
+reset, data); request/token totals (``/api/monitor/usage/model-usage``) are
+not fetched, as no other agent has a comparable figure.
+
+This is a monitoring call, not a model call; Z.ai does not state whether it
+counts against the coding quota (it is not expected to).
 
 Key handling is strict. The API key is read from the GNOME keyring through
 ``secret-tool lookup service z-ai key api`` at the moment of a request (the
@@ -34,13 +36,11 @@ is failing.
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 import json
 import re
 import shutil
 import subprocess
 import urllib.error
-import urllib.parse
 import urllib.request
 
 from ..env import Env
@@ -51,13 +51,12 @@ DISPLAY_NAME = "Z.AI"
 
 API_BASE = "https://api.z.ai"
 QUOTA_PATH = "/api/monitor/usage/quota/limit"
-MODEL_USAGE_PATH = "/api/monitor/usage/model-usage"
 KEY_COMMAND = ("secret-tool", "lookup", "service", "z-ai", "key", "api")
 
 REQUEST_TIMEOUT = 5.0
 KEY_TIMEOUT = 5.0
 MAX_BYTES = 1_000_000
-POLL_SECONDS = 300          # at most one fetch cycle per 5 minutes
+POLL_SECONDS = 300          # at most one fetch (one GET) per 5 minutes
 BACKOFF_429_SECONDS = 600   # after HTTP 429
 LIVE_SECONDS = 60           # a result younger than this is shown as LIVE
 WINDOW_TYPES = ("TOKENS_LIMIT", "CREDIT_LIMIT")
@@ -73,20 +72,10 @@ class ZaiError(Exception):
 
 
 @dataclasses.dataclass(frozen=True)
-class Usage:
-    requests: int | None
-    tokens: int | None
-
-
-@dataclasses.dataclass(frozen=True)
 class Snapshot:
     five_hour: Window | None
     weekly: Window | None
-    mcp_percent: float | None
     level: str | None
-    today: Usage | None
-    month: Usage | None
-    month_note: str | None
     fetched_at: float
 
 
@@ -226,8 +215,8 @@ def _window(item: dict, nominal_minutes: int) -> Window | None:
     return Window(used_percent=used, resets_at=resets_at, nominal_minutes=nominal_minutes)
 
 
-def parse_quota(data) -> tuple[Window | None, Window | None, float | None, str | None]:
-    """``(five_hour, weekly, mcp_percent, level)`` from a quota/limit ``data``."""
+def parse_quota(data) -> tuple[Window | None, Window | None, str | None]:
+    """``(five_hour, weekly, level)`` from a quota/limit ``data``."""
     if not isinstance(data, dict):
         raise ZaiError("malformed quota response")
     limits = data.get("limits")
@@ -239,109 +228,23 @@ def parse_quota(data) -> tuple[Window | None, Window | None, float | None, str |
         # A single token window is the 5h one (the official plugin labels it so).
         five_item = token_items[0]
     week_item = next((i for i in token_items if i is not five_item), None)
-    mcp_item = next(
-        (i for i in limits if isinstance(i, dict) and i.get("type") in ("TIME_LIMIT", "MCP_LIMIT")),
-        None,
-    )
     five_hour = _window(five_item, FIVE_HOUR_MINUTES) if five_item else None
     weekly = _window(week_item, WEEK_MINUTES) if week_item else None
-    mcp = _percent(mcp_item) if mcp_item else None
     level = data.get("level") if isinstance(data.get("level"), str) else None
-    return five_hour, weekly, mcp, level
-
-
-def parse_model_usage(data) -> Usage:
-    if not isinstance(data, dict):
-        raise ZaiError("malformed usage response")
-    total = data.get("totalUsage")
-    if not isinstance(total, dict):
-        raise ZaiError("malformed usage response")
-
-    def as_int(value) -> int | None:
-        value = _number(value)
-        return int(value) if value is not None and value >= 0 else None
-
-    return Usage(as_int(total.get("totalModelCallCount")), as_int(total.get("totalTokensUsage")))
-
-
-def _usage_url(start: dt.datetime, end: dt.datetime) -> str:
-    fmt = "%Y-%m-%d %H:%M:%S"
-    query = urllib.parse.urlencode({"startTime": start.strftime(fmt), "endTime": end.strftime(fmt)},
-                                   quote_via=urllib.parse.quote)
-    return f"{API_BASE}{MODEL_USAGE_PATH}?{query}"
+    return five_hour, weekly, level
 
 
 def fetch(now: float) -> Snapshot:
-    """Read the key, then quota + today + this month. Raises :class:`ZaiError`
-    when the key or the quota call fails, or on HTTP 429 anywhere; any other
-    failed usage range is reported in the snapshot instead."""
+    """Read the key, then one quota GET. Raises :class:`ZaiError` (key-free)."""
     key = _read_key()
     try:
-        five_hour, weekly, mcp, level = parse_quota(_http_get_json(API_BASE + QUOTA_PATH, key))
-
-        local_now = dt.datetime.fromtimestamp(now)
-        midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
-        first = midnight.replace(day=1)
-
-        today: Usage | None = None
-        month: Usage | None = None
-        month_note: str | None = None
-        try:
-            today = parse_model_usage(_http_get_json(_usage_url(midnight, local_now), key))
-        except ZaiError as exc:
-            if exc.status == 429:
-                raise
-        if first == midnight:
-            month = today
-        else:
-            try:
-                month = parse_model_usage(_http_get_json(_usage_url(first, local_now), key))
-            except ZaiError as exc:
-                if exc.status == 429:
-                    raise
-                month_note = "month n/a"
+        five_hour, weekly, level = parse_quota(_http_get_json(API_BASE + QUOTA_PATH, key))
     finally:
         key = None  # drop the reference promptly
-    return Snapshot(five_hour, weekly, mcp, level, today, month, month_note, now)
+    return Snapshot(five_hour, weekly, level, now)
 
 
 # --- presentation ---------------------------------------------------------------
-
-
-def _compact(value: int | None) -> str:
-    if value is None:
-        return "?"
-    for limit, suffix in ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "k")):
-        if value >= limit:
-            scaled = value / limit
-            text = f"{scaled:.1f}".rstrip("0").rstrip(".") if scaled < 10 else f"{scaled:.0f}"
-            return text + suffix
-    return str(value)
-
-
-def usage_note(snapshot: Snapshot) -> str:
-    """``today 42 req 1.2M tok · month 980 req 35M · MCP 3%`` -- short enough
-    for the standard 62-column pane; the month figure has the same units."""
-    today = snapshot.today
-    if today is None:
-        parts = ["today n/a"]
-    else:
-        parts = [f"today {_compact(today.requests)} req {_compact(today.tokens)} tok"]
-    month = snapshot.month
-    if snapshot.month_note:
-        parts.append(snapshot.month_note)
-    elif month is None:
-        parts.append("month n/a")
-    else:
-        parts.append(f"month {_compact(month.requests)} req {_compact(month.tokens)}")
-    if snapshot.mcp_percent is not None:
-        parts.append(f"MCP {snapshot.mcp_percent:.0f}%")
-    return " · ".join(parts)
-
-
-def _retry_text(seconds: float) -> str:
-    minutes = max(1, int(round(seconds / 60)))
-    return f"retry {minutes}m"
 
 
 def _current_window(window: Window | None, now: float) -> Window | None:
@@ -387,10 +290,10 @@ def poll(env: Env, now: float) -> AgentStatus:
             source_age=age,
             last_activity=None,
             availability="ok",
-            note=usage_note(good),
         )
 
-    retry = _retry_text(state.next_fetch_at - now)
+    # Like the other agents: an error is the data cell (orange age of the last
+    # good values, or ERR); the fixed, key-free text is kept in ``detail``.
     error = state.last_error or "no data yet"
     if good is not None:
         return AgentStatus(
@@ -403,7 +306,6 @@ def poll(env: Env, now: float) -> AgentStatus:
             last_activity=None,
             availability="stale",
             detail=error,
-            note=f"{error} · last good shown · {retry}",
         )
     return AgentStatus(
         key=KEY,
@@ -415,5 +317,4 @@ def poll(env: Env, now: float) -> AgentStatus:
         last_activity=None,
         availability="error",
         detail=error,
-        note=f"{error} · {retry}",
     )

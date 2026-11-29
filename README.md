@@ -45,10 +45,9 @@ written to disk, or displayed.
   An orange age means the provider is currently failing and the last good
   values are shown (stale); `ERR` means there are no values at all. There is
   no global snapshot age.
-- **note line** — a row may carry one muted line under it, starting at the
-  5h column. Z.ai uses it for today's and this month's request/token totals
-  and the monthly MCP quota, or (orange) for its current error text. The
-  bar-less narrow layout omits it.
+
+Every agent is exactly one row in the same shape (5h, reset, week, reset,
+data); there is no extra line under a row.
 
 The footer is one line — the local system date/time (minute precision) then
 `· (<interval>) refresh in <countdown>s` — so a screenshot of the pane is
@@ -64,12 +63,12 @@ disturbed.
 |---|---|---|---|
 | **Codex** | `codex app-server --stdio` rate limits, else the newest local session rollout's last `token_count` | yes | session rollout mtimes + `~/.codex/history.jsonl` + `state_5.sqlite` `threads.updated_at` |
 | **Claude** | Omarchy `agent-usage/claude-limits.json`, else `~/.claude.json` `cachedUsageUtilization` | no | newest `~/.claude/projects/**` transcript mtime + `~/.claude/history.jsonl` |
-| **Z.ai** | `GET https://api.z.ai/api/monitor/usage/quota/limit` (5h + weekly windows, monthly MCP quota) and `…/model-usage` (today / this month totals), key from the GNOME keyring | yes, at most every 5 min | none (no local evidence; the row sorts after the others) |
+| **Z.ai** | `GET https://api.z.ai/api/monitor/usage/quota/limit` (5h + weekly windows), key from the GNOME keyring | yes, at most every 5 min | none (no local evidence; the row sorts after the others) |
 
 ### Z.ai (GLM Coding Plan)
 
-The two endpoints are the ones Z.ai's own coding-plan usage plugin calls.
-They are not part of Z.ai's documented API and may change without notice.
+The endpoint is the one Z.ai's own coding-plan usage plugin calls. It is not
+part of Z.ai's documented API and may change without notice.
 
 - **Key.** `secret-tool lookup service z-ai key api`, run at the moment of
   each fetch (the key travels on that process's stdout, never in any argv),
@@ -83,24 +82,23 @@ They are not part of Z.ai's documented API and may change without notice.
   `percentage` and `nextResetTime`. Responses have used both `TOKENS_LIMIT`
   and `CREDIT_LIMIT` as the entry type; both are read. When `percentage` is
   missing it is derived from `currentValue`/`usage`; when neither exists the
-  window stays `--`. A `TIME_LIMIT`/`MCP_LIMIT` entry, when present, is the
-  monthly MCP quota (`MCP n%` on the note line). There is no balance, cost or
-  invoice endpoint; only percentages, resets and usage totals are shown.
-- **Usage totals.** `model-usage` with a local-time range: today (00:00 until
-  now) and this month (the 1st 00:00 until now; on the 1st it equals today).
-  The server accepts ranges of at least 31.5 days and rejects about two
-  months, so a calendar month fits; if it ever rejects the month range the
-  note says `month n/a` rather than guessing.
-- **Polling.** At most one fetch (quota + today + month) per 5 minutes,
+  window stays `--`. Other entries (`TIME_LIMIT`/`MCP_LIMIT`, the monthly MCP
+  quota) are ignored. There is no balance, cost or invoice endpoint.
+- **No usage totals.** Z.ai's `model-usage` endpoint (requests and tokens for
+  a time range) is not read: no other agent has a comparable figure, and the
+  quota is already in the row. That also saves two requests per fetch.
+- **Polling.** At most one fetch (one `GET`) per 5 minutes,
   independent of the 60s dashboard refresh; after HTTP 429 the next try waits
   10 minutes. Z.ai documents no rate limit for these endpoints. They are
   monitoring calls, not model calls; Z.ai does not state whether they count
   against the coding quota (they are not expected to).
 - **Errors.** No key in the keyring, HTTP errors, an unreachable API, or a
   `success: false` envelope (e.g. code 1001: authentication failed or no
-  active plan) show a short error on the note line. The last good values stay
-  visible, marked stale (orange age); a window whose reset has passed meanwhile
-  turns `--`. With no good values at all the row shows `--` and `ERR`.
+  active plan) are shown like for the other agents, in the data cell: the
+  last good values stay visible, marked stale (orange age); a window whose
+  reset has passed meanwhile turns `--`. With no good values at all the row
+  shows `--` and `ERR`. The error text itself (a fixed, key-free string) is
+  kept in the row's `detail` and not drawn.
 - `AGENT_STATUS_ZAI=0` switches the row and its network calls off.
 
 ## Keepalive

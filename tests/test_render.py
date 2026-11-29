@@ -389,51 +389,45 @@ class MissingWindowTests(unittest.TestCase):
         self.assertNotIn("5h00m", codex)
 
 
-class NoteLineTests(unittest.TestCase):
-    """A row's optional ``note`` is one muted line under it, from the 5h column."""
+class OneRowPerAgentTests(unittest.TestCase):
+    """Every agent, Z.AI included, is exactly one row: no extra line under it."""
 
     def _agents(self, **overrides):
         fields = dict(key="zai", display_name="Z.AI",
                       five_hour=Window(12.0, NOW + 3 * 3600, 300),
                       weekly=Window(20.0, NOW + 5 * 86400, 10080),
                       freshness_kind="live", source_age=3.0, last_activity=None,
-                      availability="ok", note="today 42 req 1.2M tok")
+                      availability="ok")
         fields.update(overrides)
         return sample_agents()[:2] + [AgentStatus(**fields)]
 
-    def test_note_is_a_line_under_its_row_starting_at_the_5h_column(self):
+    def test_three_agents_are_three_rows(self):
         lines = plain(render(self._agents(), NOW, 60, NOW + 28, 80)).split("\n")
-        self.assertEqual(len(lines), 7)
+        self.assertEqual(len(lines), 6)                  # title, header, 3 rows, footer
         self.assertTrue(lines[4].startswith("Z.AI "))
-        self.assertEqual(lines[5], " " * 11 + "today 42 req 1.2M tok")
+        self.assertIn("refresh in", lines[5])
 
-    def test_ok_note_is_muted(self):
-        out = render(self._agents(), NOW, 60, NOW + 28, 80)
-        self.assertIn(MUTED + "today 42 req 1.2M tok", out)
+    def test_agent_status_has_no_note_field(self):
+        with self.assertRaises(TypeError):
+            AgentStatus(**dict(key="zai", display_name="Z.AI", five_hour=None, weekly=None,
+                               freshness_kind="none", source_age=None, last_activity=None,
+                               availability="ok", note="x"))
 
-    def test_note_is_clipped_to_the_table_width(self):
-        out = render(self._agents(note="x" * 200), NOW, 60, NOW + 28, 62)
-        for line in plain(out).split("\n"):
-            self.assertLessEqual(visible_len(line), 62)
-
-    def test_standard_pane_fits_three_rows_and_one_note(self):
+    def test_standard_pane_fits_three_rows(self):
         frame = plain(render_frame(self._agents(), NOW, 60, NOW + 28, 62, 7))
-        lines = frame.split("\n")
-        self.assertEqual(len(lines), 7)
-        self.assertIn("today 42 req", lines[5])
-        self.assertIn("refresh in", lines[6])
+        rows = [l for l in frame.split("\n") if l.strip()]
+        self.assertEqual([r.split()[0] for r in rows[2:5]], ["CODEX", "CLAUDE", "Z.AI"])
+        self.assertEqual(sum(1 for r in rows if r.split()[0] == "Z.AI"), 1)
+        self.assertIn("refresh in", rows[-1])
 
-    def test_narrow_text_tier_omits_the_note(self):
-        out = plain(render(self._agents(), NOW, 60, NOW + 28, 30))
-        self.assertNotIn("today", out)
-
-    def test_stale_row_shows_its_age_in_orange_and_keeps_values(self):
+    def test_stale_row_shows_its_age_in_orange_keeps_values_and_draws_no_error_text(self):
         out = render(self._agents(availability="stale", freshness_kind="cache", source_age=420.0,
-                                  note="HTTP 429: rate limited"), NOW, 60, NOW + 28, 80)
+                                  detail="HTTP 429: rate limited"), NOW, 60, NOW + 28, 80)
         row = next(l for l in out.split("\n") if plain(l).startswith("Z.AI"))
         self.assertIn(ORANGE + "7m", row)
         self.assertIn("12%", plain(row))
-        self.assertIn(ORANGE + "HTTP 429: rate limited", out)
+        self.assertNotIn("HTTP 429", plain(out))
+        self.assertEqual(len(plain(out).split("\n")), 6)
 
 
 class EmptyAndErrorTests(unittest.TestCase):

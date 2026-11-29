@@ -54,10 +54,6 @@ PERCENT_ONLY_QUOTA = envelope({
 })
 
 
-def usage(requests, tokens):
-    return envelope({"totalUsage": {"totalModelCallCount": requests, "totalTokensUsage": tokens}})
-
-
 class FakeResponse(io.BytesIO):
     def __enter__(self):
         return self
@@ -82,17 +78,12 @@ class FakeOpener:
         return FakeResponse(json.dumps(result).encode())
 
 
-def route(quota=FULL_QUOTA, today=None, month=None):
-    today = usage(42, 1_234_567) if today is None else today
-    month = usage(980, 35_000_000) if month is None else month
-
+def route(quota=FULL_QUOTA):
     def handler(request):
         parsed = urllib.parse.urlparse(request.full_url)
         if parsed.path == zai.QUOTA_PATH:
             return quota
-        query = urllib.parse.parse_qs(parsed.query)
-        start = query["startTime"][0]
-        return month if start.endswith("-01 00:00:00") else today
+        raise AssertionError(f"unexpected request: {parsed.path}")
     return handler
 
 
@@ -130,22 +121,20 @@ class ZaiTestCase(unittest.TestCase):
 
 
 class QuotaParsingTests(ZaiTestCase):
-    def test_full_response_maps_5h_weekly_and_mcp(self):
-        five, week, mcp, level = zai.parse_quota(FULL_QUOTA["data"])
+    def test_full_response_maps_5h_and_weekly_and_ignores_mcp(self):
+        five, week, level = zai.parse_quota(FULL_QUOTA["data"])
         self.assertEqual(five.used_percent, 12.0)
         self.assertEqual(five.resets_at, RESET_5H_MS / 1000)
         self.assertEqual(five.nominal_minutes, 300)
         self.assertEqual(week.used_percent, 20.0)
         self.assertEqual(week.resets_at, RESET_WEEK_MS / 1000)
-        self.assertEqual(week.nominal_minutes, 10080)
-        self.assertEqual(mcp, 3.0)
+        self.assertEqual(week.nominal_minutes, 10080)   # the TIME_LIMIT (MCP) entry is not a window
         self.assertEqual(level, "lite")
 
     def test_percentage_only_variant(self):
-        five, week, mcp, _level = zai.parse_quota(PERCENT_ONLY_QUOTA["data"])
+        five, week, _level = zai.parse_quota(PERCENT_ONLY_QUOTA["data"])
         self.assertEqual(five.used_percent, 7.0)
         self.assertEqual(week.used_percent, 41.0)
-        self.assertEqual(mcp, 0.0)
 
     def test_credit_limit_variant_without_mcp_entry(self):
         # Shape seen live on the Lite plan: CREDIT_LIMIT windows, no MCP entry.
@@ -155,35 +144,33 @@ class QuotaParsingTests(ZaiTestCase):
             {"type": "CREDIT_LIMIT", "unit": 6, "number": 1, "usage": 10000, "currentValue": 100,
              "remaining": 9900, "percentage": 1, "nextResetTime": RESET_WEEK_MS},
         ]}
-        five, week, mcp, level = zai.parse_quota(data)
+        five, week, level = zai.parse_quota(data)
         self.assertEqual((five.used_percent, five.resets_at), (5.0, RESET_5H_MS / 1000))
         self.assertEqual((week.used_percent, week.resets_at), (1.0, RESET_WEEK_MS / 1000))
-        self.assertIsNone(mcp)
         self.assertEqual(level, "lite")
 
     def test_window_order_in_the_list_does_not_matter(self):
         data = {"limits": list(reversed(FULL_QUOTA["data"]["limits"]))}
-        five, week, _mcp, _level = zai.parse_quota(data)
+        five, week, _level = zai.parse_quota(data)
         self.assertEqual(five.used_percent, 12.0)
         self.assertEqual(week.used_percent, 20.0)
 
     def test_percentage_computed_from_counts_when_missing(self):
         data = {"limits": [{"type": "TOKENS_LIMIT", "number": 5, "usage": 200, "currentValue": 50}]}
-        five, week, mcp, _level = zai.parse_quota(data)
+        five, week, _level = zai.parse_quota(data)
         self.assertEqual(five.used_percent, 25.0)
         self.assertIsNone(five.resets_at)
         self.assertIsNone(week)
-        self.assertIsNone(mcp)
 
     def test_single_token_window_without_number_is_the_5h_window(self):
         data = {"limits": [{"type": "TOKENS_LIMIT", "percentage": 9, "nextResetTime": RESET_5H_MS}]}
-        five, week, _mcp, _level = zai.parse_quota(data)
+        five, week, _level = zai.parse_quota(data)
         self.assertEqual(five.used_percent, 9.0)
         self.assertIsNone(week)
 
     def test_window_without_percentage_or_reset_is_not_fabricated(self):
         data = {"limits": [{"type": "TOKENS_LIMIT", "number": 5}]}
-        five, _week, _mcp, _level = zai.parse_quota(data)
+        five, _week, _level = zai.parse_quota(data)
         self.assertIsNone(five)
 
     def test_malformed_quota_raises_a_fixed_error(self):
@@ -193,47 +180,27 @@ class QuotaParsingTests(ZaiTestCase):
                     zai.parse_quota(data)
 
 
-class ModelUsageTests(ZaiTestCase):
-    def test_today_and_month_ranges_are_local_and_encoded(self):
+class OneRowTests(ZaiTestCase):
+    """Z.AI has the same one-row shape as CLAUDE and CODEX (TASK: no usage line)."""
+
+    def test_one_quota_request_per_fetch_and_no_model_usage(self):
         opener = self.use_opener(route())
         status = zai.poll(self.env, NOW)
         self.assertEqual(status.availability, "ok")
-        urls = [r.full_url for r in opener.requests]
-        self.assertEqual(len(urls), 3)
-        self.assertEqual(urls[0], zai.API_BASE + zai.QUOTA_PATH)
-        today = urllib.parse.parse_qs(urllib.parse.urlparse(urls[1]).query)
-        month = urllib.parse.parse_qs(urllib.parse.urlparse(urls[2]).query)
-        self.assertEqual(today["startTime"], ["2026-11-15 00:00:00"])
-        self.assertEqual(today["endTime"], ["2026-11-15 13:20:00"])
-        self.assertEqual(month["startTime"], ["2026-11-01 00:00:00"])
-        self.assertNotIn(" ", urls[1])  # URL-encoded
-        self.assertEqual(status.note, "today 42 req 1.2M tok · month 980 req 35M · MCP 3%")
+        self.assertEqual([r.full_url for r in opener.requests], [zai.API_BASE + zai.QUOTA_PATH])
+        self.assertFalse(hasattr(zai, "MODEL_USAGE_PATH"))
+        self.assertFalse(hasattr(status, "note"))
 
-    def test_first_of_month_needs_only_one_usage_request(self):
-        first = dt.datetime(2026, 11, 1, 9, 0, 0).timestamp()
-        opener = self.use_opener(route())
-        status = zai.poll(self.env, first)
-        self.assertEqual(len(opener.requests), 2)
-        # The route fixture answers any "-01 00:00:00" start with the month
-        # totals; on the 1st, today and this month are the same range.
-        self.assertTrue(status.note.startswith("today 980 req 35M tok · month 980 req 35M"))
-
-    def test_rejected_month_range_is_reported_not_guessed(self):
-        def handler(request):
-            if "-01+00" in request.full_url or "-01%2000" in request.full_url:
-                return envelope(None, code=500, success=False, msg="time range too long")
-            return route()(request)
-        self.use_opener(handler)
+    def test_rendered_row_is_a_single_line(self):
+        self.use_opener(route())
         status = zai.poll(self.env, NOW)
-        self.assertEqual(status.availability, "ok")
-        self.assertIn("month n/a", status.note)
-        self.assertIn("today 42 req", status.note)
-
-    def test_parse_model_usage(self):
-        parsed = zai.parse_model_usage(usage(7, 8000)["data"])
-        self.assertEqual((parsed.requests, parsed.tokens), (7, 8000))
-        with self.assertRaises(zai.ZaiError):
-            zai.parse_model_usage({"other": 1})
+        lines = [l for l in self.rendered(status).splitlines() if l.strip()]
+        zai_lines = [l for l in lines if "Z.AI" in l]
+        self.assertEqual(len(zai_lines), 1)
+        self.assertNotIn("today", self.rendered(status))
+        self.assertNotIn("req", self.rendered(status))
+        # title, header, one row, footer
+        self.assertEqual(len(lines), 4)
 
 
 class PollingAndErrorTests(ZaiTestCase):
@@ -267,11 +234,11 @@ class PollingAndErrorTests(ZaiTestCase):
         opener = self.use_opener(route())
         zai.poll(self.env, NOW)
         status = zai.poll(self.env, NOW + 120)
-        self.assertEqual(len(opener.requests), 3)
+        self.assertEqual(len(opener.requests), 1)
         self.assertEqual(status.freshness_kind, "cache")
         self.assertEqual(status.source_age, 120)
         zai.poll(self.env, NOW + zai.POLL_SECONDS)
-        self.assertEqual(len(opener.requests), 6)
+        self.assertEqual(len(opener.requests), 2)
         self.assertGreaterEqual(zai.POLL_SECONDS, 300)
 
     def test_429_backs_off_and_keeps_last_good_values_stale(self):
@@ -288,8 +255,10 @@ class PollingAndErrorTests(ZaiTestCase):
         status = zai.poll(self.env, later)
         self.assertEqual(status.availability, "stale")
         self.assertEqual(status.five_hour.used_percent, 12.0)
-        self.assertIn("429", status.note)
-        self.assertIn("last good shown", status.note)
+        self.assertIn("429", status.detail)
+        text = self.rendered(status)
+        self.assertIn("12%", text)                       # last good values stay in the row
+        self.assertNotIn("429", text)                    # the error text is not drawn
         count = len(opener.requests)
         # No request again before the back-off (at least 3 minutes) has passed.
         self.assertGreaterEqual(zai.BACKOFF_429_SECONDS, 180)
@@ -298,41 +267,30 @@ class PollingAndErrorTests(ZaiTestCase):
         zai.poll(self.env, later + zai.BACKOFF_429_SECONDS)
         self.assertGreater(len(opener.requests), count)
 
-    def test_429_on_a_usage_request_also_backs_off(self):
-        def handler(request):
-            if zai.MODEL_USAGE_PATH in request.full_url:
-                return http_error(429)
-            return FULL_QUOTA
-        self.use_opener(handler)
-        status = zai.poll(self.env, NOW)
-        self.assertEqual(status.availability, "error")
-        self.assertIn("429", status.note)
-        self.assertEqual(zai._STATE.next_fetch_at, NOW + zai.BACKOFF_429_SECONDS)
-
     def test_success_false_shows_a_short_error(self):
         self.use_opener(lambda r: envelope(None, code=500, success=False, msg="Plan expired"))
         status = zai.poll(self.env, NOW)
         self.assertEqual(status.availability, "error")
         self.assertIsNone(status.five_hour)
-        self.assertIn("API error 500: Plan expired", status.note)
+        self.assertIn("API error 500: Plan expired", status.detail)
         self.assertIn("ERR", self.rendered(status))
 
     def test_code_1001_is_an_auth_problem(self):
         self.use_opener(lambda r: envelope(None, code=1001, success=False, msg="x"))
         status = zai.poll(self.env, NOW)
-        self.assertIn("auth failed or no active plan", status.note)
+        self.assertIn("auth failed or no active plan", status.detail)
 
     def test_http_401_is_reported_with_its_status(self):
         self.use_opener(lambda r: http_error(401))
         status = zai.poll(self.env, NOW)
-        self.assertIn("HTTP 401", status.note)
+        self.assertIn("HTTP 401", status.detail)
 
     def test_unreachable_api(self):
         self.use_opener(lambda r: urllib.error.URLError("Name or service not known"))
         status = zai.poll(self.env, NOW)
         self.assertEqual(status.availability, "error")
-        self.assertIn("API unreachable", status.note)
-        self.assertNotIn("Name or service", status.note)
+        self.assertIn("API unreachable", status.detail)
+        self.assertNotIn("Name or service", status.detail)
 
     def test_malformed_json(self):
         class BadOpener(FakeOpener):
@@ -340,14 +298,14 @@ class PollingAndErrorTests(ZaiTestCase):
                 return FakeResponse(b"<html>")
         self.enterContext(mock.patch.object(zai, "_OPENER", BadOpener(None)))
         status = zai.poll(self.env, NOW)
-        self.assertIn("malformed API response", status.note)
+        self.assertIn("malformed API response", status.detail)
 
     def test_missing_key_in_keyring(self):
         run, _calls = fake_secret_tool(returncode=1, stdout="")
         self.enterContext(mock.patch.object(zai.subprocess, "run", side_effect=run))
         opener = self.use_opener(route())
         status = zai.poll(self.env, NOW)
-        self.assertIn("no Z.ai key in keyring", status.note)
+        self.assertIn("no Z.ai key in keyring", status.detail)
         self.assertEqual(opener.requests, [])
 
     def test_stale_window_whose_reset_has_passed_is_dropped(self):
@@ -372,7 +330,7 @@ class KeyNeverLeaksTests(ZaiTestCase):
     """The key may appear only in the Authorization header."""
 
     def _assert_clean(self, status, logs):
-        texts = [status.note or "", status.detail or "", self.rendered(status), repr(status)]
+        texts = [status.detail or "", self.rendered(status), repr(status)]
         texts.extend(logs)
         for text in texts:
             self.assertNotIn(FAKE_KEY, text)
@@ -391,7 +349,7 @@ class KeyNeverLeaksTests(ZaiTestCase):
     def test_server_message_echoing_the_key_is_withheld(self):
         status, logs = self._poll_with(
             lambda r: envelope(None, code=500, success=False, msg=f"bad key {FAKE_KEY}"))
-        self.assertIn("message withheld", status.note)
+        self.assertIn("message withheld", status.detail)
         self._assert_clean(status, logs)
 
     def test_error_paths(self):

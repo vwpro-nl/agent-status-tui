@@ -149,8 +149,7 @@ class AgentStatus:
     source_age: float | None         # seconds; frozen between data refreshes
     last_activity: float | None      # epoch seconds; ordering key only
     availability: str                # "ok" | "no-capacity-data" | "stale" | "error"
-    detail: str | None = None        # short note / error text
-    note: str | None = None          # optional muted second line under the row
+    detail: str | None = None        # short note / error text (not drawn)
 
 
 # --- compact age --------------------------------------------------------------

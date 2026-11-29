@@ -7,7 +7,6 @@ Locked normal-width structure::
     agent      5h                 reset   week               reset   data
     CODEX      ████│██░░░  34%     29m     █████│███░  46%     1d10h   LIVE
     Z.AI       ██│░░░░░░░  12%     3h10m   ███│░░░░░░  20%     5d02h   LIVE
-               today 42 req 1.2M tok · month 980 req 35M tok · MCP 3%
     ...
                Sun 6 Sep 2026 05:40 · (1m) refresh in Ns
 
@@ -18,9 +17,7 @@ left edge is fixed at the 5h-meter column, so a shorter countdown only trims
 the right-hand end.  Compact/narrow tiers centre it instead and, if it still
 does not fit, drop the date/time first, then the parenthesised interval.
 Narrower panes shorten bars and drop lower-priority columns rather than
-wrapping.  A row may carry a muted ``note`` (Z.ai: usage totals, or its error
-text) drawn on its own line under the row, starting at the 5h-meter column;
-the bar-less narrow tier omits notes.
+wrapping.  Every agent is exactly one row.
 """
 
 from __future__ import annotations
@@ -274,10 +271,6 @@ def _render_table(
             + dtext
             + RESET
         )
-        if status.note:
-            colour = MUTED if status.availability == "ok" else ORANGE
-            note = " " * (agent_w + 1) + colour + status.note + RESET
-            rows.append(clip(note, visible_len(header)))
     return header, rows
 
 

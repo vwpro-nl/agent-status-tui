@@ -66,6 +66,15 @@ saldo/kosten-endpoint.
 Keepalive bezoekt nu `claude`, `codex` (0s/5s). De geïnstalleerde
 systemd-unit is bijgewerkt (zonder `--grok-command`).
 
+Bijgesteld (2026-11-29, later): Z.AI heeft dezelfde vorm als CLAUDE en CODEX,
+één regel (5h, reset, week, reset, data). De notitieregel eronder (requests/
+tokens vandaag en deze maand, MCP-quotum, fouttekst) en het veld `note` van
+`AgentStatus` zijn weg; `model-usage` wordt niet meer opgevraagd (één GET per
+fetch in plaats van drie), het MCP-quotum wordt genegeerd. Een fout toont,
+net als bij de andere agents, alleen in de data-kolom (oranje leeftijd of
+`ERR`); de tekst staat in `detail`. De beschrijving hierboven van de
+notitieregel en `model-usage` is daarmee historisch.
+
 ## Huidige repository-status (historisch, 2026-09)
 
 Working tree bevat (nog niet gecommit — commit/push is voor deze taken niet
@@ -267,10 +276,10 @@ verwijderd. Zie `docs/calibrator-research.md`.
 python3 -m unittest discover -s tests
 ```
 
-370 tests, groen (2026-11-29, na vervanging van Grok door Z.ai; de
-Grok-tests zijn vervangen door `tests/test_adapters_zai.py`: parsing van
-quota/limit (5h + week + MCP, percentage-only, `CREDIT_LIMIT`), model-usage
-vandaag/maand (incl. geweigerd maandbereik), throttling, 429-back-off,
+365 tests, groen (2026-11-29, na de vorm met één regel voor Z.AI;
+`tests/test_adapters_zai.py`: parsing van quota/limit (5h + week,
+MCP-entry genegeerd, percentage-only, `CREDIT_LIMIT`), één GET per fetch en
+geen model-usage, één regel per agent, throttling, 429-back-off,
 `success:false`, onbereikbaar, ontbrekende key, en dat de key nergens in
 output, exceptions of logrecords verschijnt).
 
