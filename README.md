@@ -6,11 +6,11 @@ table: automatic detection, one row per agent, ordered by recent activity.
 
 ![agent-status-tui dashboard](docs/agent-status-tui.png)
 
-Standard library only. The only network call is the Grok adapter's single
-bounded request for its weekly quota. `~/.codex/auth.json` and
-`~/.claude/.credentials.json` are never touched; `~/.grok/auth.json` is read
-(never written) only for the current bearer token — `refresh_token` is never
-used and no credential value is ever logged or displayed.
+Standard library only. The only network calls are the Z.ai adapter's
+bounded, throttled monitoring requests (see Providers). `~/.codex/auth.json`
+and `~/.claude/.credentials.json` are never touched; the Z.ai API key is read
+from the GNOME keyring only at request time and is never logged, cached,
+written to disk, or displayed.
 
 ## Usage
 
@@ -40,10 +40,15 @@ used and no credential value is ever logged or displayed.
   so it shows the nominal duration (`5h00m`) with no elapsed marker until the
   first use, after which the real countdown and marker take over.
 - **data** — per-agent freshness. `LIVE` after a genuine live read (Codex
-  rate limits, or the Grok weekly-quota request). Otherwise the age of that
-  agent's cached source snapshot (`16s`, `3m`, `2h 5m`); if the Grok quota
-  request fails, Grok falls back to an honest activity age. There is no
-  global snapshot age.
+  rate limits, or a Z.ai quota request less than a minute old). Otherwise
+  the age of that agent's cached source snapshot (`16s`, `3m`, `2h 5m`).
+  An orange age means the provider is currently failing and the last good
+  values are shown (stale); `ERR` means there are no values at all. There is
+  no global snapshot age.
+- **note line** — a row may carry one muted line under it, starting at the
+  5h column. Z.ai uses it for today's and this month's request/token totals
+  and the monthly MCP quota, or (orange) for its current error text. The
+  bar-less narrow layout omits it.
 
 The footer is one line — the local system date/time (minute precision) then
 `· (<interval>) refresh in <countdown>s` — so a screenshot of the pane is
@@ -59,35 +64,56 @@ disturbed.
 |---|---|---|---|
 | **Codex** | `codex app-server --stdio` rate limits, else the newest local session rollout's last `token_count` | yes | session rollout mtimes + `~/.codex/history.jsonl` + `state_5.sqlite` `threads.updated_at` |
 | **Claude** | Omarchy `agent-usage/claude-limits.json`, else `~/.claude.json` `cachedUsageUtilization` | no | newest `~/.claude/projects/**` transcript mtime + `~/.claude/history.jsonl` |
-| **Grok** | live weekly quota from a single bounded `GET …/v1/billing?format=credits` authorised with the current `~/.grok/auth.json` bearer token; no 5h source | weekly only | `~/.grok/sessions/**/summary.json` `last_active_at`, else session-file mtimes, else `active_sessions.json` |
+| **Z.ai** | `GET https://api.z.ai/api/monitor/usage/quota/limit` (5h + weekly windows, monthly MCP quota) and `…/model-usage` (today / this month totals), key from the GNOME keyring | yes, at most every 5 min | none (no local evidence; the row sorts after the others) |
 
-Grok exposes only a weekly window, sourced from `creditUsagePercent` when
-available and the current billing period end independently, and only when the
-billing period is explicitly weekly. There is
-still no local 5h source, so Grok's 5h column stays `--`. If the billing
-request cannot be made (no/expired credential, HTTP, network, or schema
-failure) Grok degrades to an activity-age row and its activity detection is
-unaffected.
+### Z.ai (GLM Coding Plan)
 
-Within a confirmed-weekly response, `creditUsagePercent` and the period's
-`end` are used independently: a live case exists where the period is
-correctly weekly with a real `end` but `creditUsagePercent` itself is
-missing/null. The official Grok TUI renders that as `0%` — a client-side
-fallback, not a proven server value — which this project does not copy:
-the percentage stays honestly unknown (`--`) while the genuinely reported
-reset is still shown. Only when neither survives does Grok fall back to an
-activity-age row.
+The two endpoints are the ones Z.ai's own coding-plan usage plugin calls.
+They are not part of Z.ai's documented API and may change without notice.
+
+- **Key.** `secret-tool lookup service z-ai key api`, run at the moment of
+  each fetch (the key travels on that process's stdout, never in any argv),
+  put only in the `Authorization` header (the raw key; `Bearer` is rejected),
+  and dropped immediately. Redirects are never followed, so the header can
+  never travel to another host. Error texts are fixed strings plus at most an
+  HTTP status or a short sanitised server message. Z.ai has no read-only or
+  scoped keys, so this is the normal API key.
+- **Windows.** The quota entry with `number` 5 (unit hours) is the 5h
+  window, the other one (one week) the weekly window, each with its own
+  `percentage` and `nextResetTime`. Responses have used both `TOKENS_LIMIT`
+  and `CREDIT_LIMIT` as the entry type; both are read. When `percentage` is
+  missing it is derived from `currentValue`/`usage`; when neither exists the
+  window stays `--`. A `TIME_LIMIT`/`MCP_LIMIT` entry, when present, is the
+  monthly MCP quota (`MCP n%` on the note line). There is no balance, cost or
+  invoice endpoint; only percentages, resets and usage totals are shown.
+- **Usage totals.** `model-usage` with a local-time range: today (00:00 until
+  now) and this month (the 1st 00:00 until now; on the 1st it equals today).
+  The server accepts ranges of at least 31.5 days and rejects about two
+  months, so a calendar month fits; if it ever rejects the month range the
+  note says `month n/a` rather than guessing.
+- **Polling.** At most one fetch (quota + today + month) per 5 minutes,
+  independent of the 60s dashboard refresh; after HTTP 429 the next try waits
+  10 minutes. Z.ai documents no rate limit for these endpoints. They are
+  monitoring calls, not model calls; Z.ai does not state whether they count
+  against the coding quota (they are not expected to).
+- **Errors.** No key in the keyring, HTTP errors, an unreachable API, or a
+  `success: false` envelope (e.g. code 1001: authentication failed or no
+  active plan) show a short error on the note line. The last good values stay
+  visible, marked stale (orange age); a window whose reset has passed meanwhile
+  turns `--`. With no good values at all the row shows `--` and `ERR`.
+- `AGENT_STATUS_ZAI=0` switches the row and its network calls off.
 
 ## Keepalive
 
 A standalone, self-contained component (`agentstatus/keepalive/`, no
-dependency on the rest of this project) that pings Claude, Codex, and Grok
+dependency on the rest of this project) that pings Claude and Codex
 just often enough that a long-idle session doesn't lapse — and no more than
-that.
+that. Z.ai is deliberately not part of keepalive: it is never pinged and
+keepalive makes no Z.ai calls of any kind.
 
 **Fixed wall-clock cycles, not a floating timer.** Every cycle runs at
-`:00` and `:30`, visiting agents in a fixed order (`claude`, `codex`,
-`grok`), each agent's slot a minimum of 5 seconds after the previous one
+`:00` and `:30`, visiting agents in a fixed order (`claude`, `codex`),
+each agent's slot a minimum of 5 seconds after the previous one
 (never more than one provider process at a time; readable, human-scannable
 history). Sequential execution means a slot that legitimately takes longer
 than 5 seconds — a real ping, or a slower provider-observation call —
@@ -114,7 +140,7 @@ ping within about 30 minutes of genuine idleness, per agent, independently.
 ```
 
 `--cycle-now` is not a fourth kind of ping: it is exactly one real cycle
-(fixed order, the real 0/5/10s stagger, the real activity-aware PING/SKIP
+(fixed order, the real 0/5s stagger, the real activity-aware PING/SKIP
 decision, the real history/observation callback), just with this moment as
 its boundary instead of waiting for the next `:00`/`:30` — then it exits.
 It never touches or reschedules the normal `:00`/`:30` production cadence.
@@ -126,8 +152,7 @@ skipped, the real activity timestamp that decision was based on, the ping's
 technical outcome when it did ping (`OK`/`FAILED`, from its exit code
 alone), plus whatever the provider's own native quota/reset surface reports
 right afterward — a passive, bounded read (Codex's `account/rateLimits/read`
-over `app-server --stdio`; Claude's local usage caches; Grok's weekly
-billing endpoint) that never starts a second model turn. A technically
+over `app-server --stdio`; Claude's local usage caches) that never starts a second model turn. A technically
 successful ping with no corroborating provider signal is shown as `OK` with
 honest `--` quota columns — never labelled "delivered", and an unchanged
 percentage is never read as proof of failure either (small pings can fall
@@ -135,7 +160,7 @@ below a provider's reporting resolution).
 
 ```
 ./agent-status-tui keepalive history               # every retained event, all agents, chronological
-./agent-status-tui keepalive history --agent grok   # one agent only (drops the AGENT column)
+./agent-status-tui keepalive history --agent codex  # one agent only (drops the AGENT column)
 ./agent-status-tui keepalive monitor                # the same view, live-refreshing
 ```
 
@@ -184,7 +209,7 @@ edge, avoiding deferred wrap and scroll at exactly 62×7.
 
 `AGENT_STATUS_CODEX_HOME`, `AGENT_STATUS_CLAUDE_HOME`, `AGENT_STATUS_CLAUDE_JSON`,
 `AGENT_STATUS_CLAUDE_PROJECTS`, `AGENT_STATUS_OMARCHY_CACHE`,
-`AGENT_STATUS_GROK_HOME`.
+`AGENT_STATUS_ZAI` (`0` switches Z.ai off).
 
 `AGENT_STATUS_CLAUDE_JSON` and `AGENT_STATUS_OMARCHY_CACHE` are also honoured
 by keepalive's own post-ping Claude observation
@@ -198,4 +223,4 @@ python3 -m unittest discover -s tests
 ```
 
 Tests build throwaway temp home directories; no real files or credentials are
-read.
+read. The Z.ai tests stub `secret-tool` and the HTTP layer with a fake key.

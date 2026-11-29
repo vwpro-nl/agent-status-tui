@@ -4,22 +4,24 @@
 
 `agent-status-tui` is one compact, read-only terminal dashboard that replaces
 the separate per-agent status panes. It discovers the locally installed coding
-agents (Codex, Claude, Grok), reads their local usage/rate-limit evidence, and
-renders one row per agent in a shared table.
+agents (Codex, Claude) plus the Z.ai GLM Coding Plan, reads their usage/
+rate-limit evidence, and renders one row per agent in a shared table.
 
 - Python standard library only. No third-party runtime or test dependencies.
 - Read-only with respect to every provider's data. The only outbound network
-  calls are single, bounded `GET`s to the Grok billing endpoint for the
-  weekly quota — the dashboard's Grok adapter (per real refresh) and
-  keepalive's own per-slot Grok observation (`agentstatus/keepalive/observe.py`,
-  once per Grok cycle slot, whether that slot pinged or skipped) both make
-  this same call; there is no other network access anywhere in the project.
-- `~/.codex/auth.json` and `~/.claude/.credentials.json` are never opened. Any
-  code that reads `~/.grok/auth.json` (the dashboard's Grok adapter, and
-  keepalive's Grok observation) reads it for the current short-lived bearer
-  token only: it never writes it, never reads or uses `refresh_token`, never
-  refreshes credentials, and never logs, persists, or surfaces any value from
-  it (error text is fixed strings).
+  calls are the dashboard's Z.ai adapter's bounded `GET`s to Z.ai's
+  monitoring endpoints (`/api/monitor/usage/quota/limit` and
+  `/api/monitor/usage/model-usage`), throttled to at most one fetch per
+  5 minutes with a longer back-off after HTTP 429. Keepalive makes no
+  network calls of its own and never touches Z.ai; there is no other
+  network access anywhere in the project.
+- `~/.codex/auth.json` and `~/.claude/.credentials.json` are never opened.
+  The Z.ai API key is read from the GNOME keyring (`secret-tool lookup
+  service z-ai key api`) only at the moment of a fetch, placed only in the
+  `Authorization` header, and never logged, cached, written to disk, put in
+  any argv, or surfaced in any status/error text (error text is fixed
+  strings plus at most an HTTP status or a sanitised server message). Tests
+  use a fake key with a stubbed `secret-tool` and HTTP layer.
 - The dashboard's Codex adapter and keepalive's own per-slot Codex
   observation may each spawn a bounded, short-lived `codex app-server --stdio`
   subprocess purely to read rate limits. Nothing in this project ever starts
@@ -39,8 +41,7 @@ agentstatus/
   render.py               the one shared renderer + cell-width helpers
   poll.py                 detection + refresh orchestration
   env.py                  env-overridable filesystem locations
-  grok_billing.py         shared Grok auth/billing helpers (dashboard adapter only)
-  adapters/               one module per provider (codex, claude, grok) -- the dashboard
+  adapters/               one module per provider (codex, claude, zai) -- the dashboard
   doctor.py               read-only diagnostics for the keepalive component
   keepalive/              standalone pinger + chronological event history (see below)
 tests/                    stdlib unittest; fixtures build throwaway temp homes
@@ -53,11 +54,10 @@ Adding a provider to the dashboard is one adapter module plus one entry in
 ### `agentstatus/keepalive/`
 
 Self-contained: depends on no other subsystem in this project (not
-`agentstatus.env`, not `agentstatus.adapters`, not `agentstatus.grok_billing`).
-Where it needs the same technique another part of the project already
-proved (e.g. reading Claude's local usage caches, or Grok's billing
-endpoint), it reimplements that technique directly and minimally inside
-this package rather than importing across the boundary.
+`agentstatus.env`, not `agentstatus.adapters`). Where it needs the same
+technique another part of the project already proved (e.g. reading Claude's
+local usage caches), it reimplements that technique directly and minimally
+inside this package rather than importing across the boundary.
 
 ```
 core.py         clock-aligned scheduler: fixed :00/:30 cycles (CycleRunner),
@@ -80,8 +80,9 @@ cli.py           `keepalive` / `keepalive history` / `keepalive monitor`
 
 Production cadence is fixed wall-clock cycles at every `:00` and `:30`
 (`CYCLE_SECONDS = 1800` in `core.py`), not a floating per-agent interval.
-Every cycle visits agents in one fixed order (`claude`, `codex`, `grok`)
-with a `AGENT_STAGGER_SECONDS = 5` offset between them. At its own slot, an
+Every cycle visits agents in one fixed order (`claude`, `codex`)
+with a `AGENT_STAGGER_SECONDS = 5` offset between them. Z.ai is not a
+keepalive agent: no pings, no model calls, no observation. At its own slot, an
 agent SKIPs (no ping, no model turn, no state write) when it has real
 activity within `ACTIVITY_WINDOW_SECONDS = 1800` of that slot; otherwise it
 PINGs. `LEGACY_INTERVAL_SECONDS = 3001` is kept only as a documented
@@ -101,7 +102,7 @@ minimum logic needed. Do not modify them, `battery-status-tui`,
 
 ## Product vs. development attribution
 
-The provider names CODEX, CLAUDE, and GROK are legitimate functional
+The provider names CODEX, CLAUDE, and Z.AI are legitimate functional
 identifiers and appear throughout the code and UI.
 
 Do not add development attribution for AI assistants, tools, or vendors to

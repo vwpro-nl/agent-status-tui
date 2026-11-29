@@ -6,6 +6,8 @@ Locked normal-width structure::
                          AGENT STATUS
     agent      5h                 reset   week               reset   data
     CODEX      ████│██░░░  34%     29m     █████│███░  46%     1d10h   LIVE
+    Z.AI       ██│░░░░░░░  12%     3h10m   ███│░░░░░░  20%     5d02h   LIVE
+               today 42 req 1.2M tok · month 980 req 35M tok · MCP 3%
     ...
                Sun 6 Sep 2026 05:40 · (1m) refresh in Ns
 
@@ -16,7 +18,9 @@ left edge is fixed at the 5h-meter column, so a shorter countdown only trims
 the right-hand end.  Compact/narrow tiers centre it instead and, if it still
 does not fit, drop the date/time first, then the parenthesised interval.
 Narrower panes shorten bars and drop lower-priority columns rather than
-wrapping.
+wrapping.  A row may carry a muted ``note`` (Z.ai: usage totals, or its error
+text) drawn on its own line under the row, starting at the 5h-meter column;
+the bar-less narrow tier omits notes.
 """
 
 from __future__ import annotations
@@ -28,15 +32,14 @@ from .model import (
     BOLD,
     CYAN,
     DIM,
-    FIVE_HOUR_MINUTES,
     GREEN,
     MUTED,
+    ORANGE,
     RED,
     RESET,
     AgentStatus,
     age_text,
     bar,
-    format_reset,
     time_budget,
 )
 
@@ -209,22 +212,13 @@ def _pct_text(window) -> str:
 def _data_cell(status: AgentStatus) -> tuple[str, str]:
     if status.availability == "error":
         return "ERR", RED
+    if status.availability == "stale" and status.source_age is not None:
+        return age_text(status.source_age), ORANGE
     if status.freshness_kind == "live":
         return "LIVE", GREEN
     if status.freshness_kind in ("cache", "activity") and status.source_age is not None:
         return age_text(status.source_age), MUTED
     return "--", MUTED
-
-
-# Provider/window combinations that are *known* to have no quota source, as
-# opposed to data that is merely unavailable right now. The renderer places an
-# aligned "n/a" / "5h00m" placeholder for these so the agent stays visually
-# aligned with the others; every other ``window is None`` stays an honest "--".
-UNSUPPORTED_WINDOWS = frozenset({("grok", "five_hour")})
-
-
-def _is_unsupported(agent_key: str, slot: str) -> bool:
-    return (agent_key, slot) in UNSUPPORTED_WINDOWS
 
 
 def _window_block(
@@ -233,25 +227,12 @@ def _window_block(
     bar_w: int,
     reset_w: int,
     gap: int,
-    *,
-    unsupported: bool = False,
 ) -> str:
     """``<meter>  <reset>`` -- the percentage lives inside ``<meter>``; there is
-    no separate percentage field.
-
-    * a window the provider *does not support* (``unsupported=True``, e.g. the
-      Grok 5h window) renders the normal dark meter shape with a centred
-      ``n/a`` and a green ``5h00m`` reset (a nominal 5h, through the shared
-      ``format_reset``) -- a pure layout convention;
-    * any other missing window is an honest centred ``--`` in both
-      sub-columns, never a fabricated 0%.
+    no separate percentage field.  A missing window is an honest centred
+    ``--`` in both sub-columns, never a fabricated 0%.
     """
     if window is None:
-        if unsupported:
-            meter = bar(None, None, bar_w, label="n/a")
-            reset_text = format_reset(FIVE_HOUR_MINUTES * 60)
-            reset = GREEN + reset_text[:reset_w].ljust(reset_w) + RESET
-            return meter + " " * gap + reset
         return DIM + "--".center(bar_w) + " " * gap + "--".center(reset_w) + RESET
     reset_text, pace_colour, elapsed = time_budget(window, now)
     meter = bar(window.used_percent, elapsed, bar_w)
@@ -285,20 +266,18 @@ def _render_table(
         rows.append(
             status.display_name[:agent_w].ljust(agent_w)
             + " "
-            + _window_block(
-                status.five_hour, now, first_bar_w, reset_w, gap,
-                unsupported=_is_unsupported(status.key, "five_hour"),
-            )
+            + _window_block(status.five_hour, now, first_bar_w, reset_w, gap)
             + " " * block_gap
-            + _window_block(
-                status.weekly, now, second_bar_w, reset_w, gap,
-                unsupported=_is_unsupported(status.key, "weekly"),
-            )
+            + _window_block(status.weekly, now, second_bar_w, reset_w, gap)
             + " " * block_gap
             + dcolour
             + dtext
             + RESET
         )
+        if status.note:
+            colour = MUTED if status.availability == "ok" else ORANGE
+            note = " " * (agent_w + 1) + colour + status.note + RESET
+            rows.append(clip(note, visible_len(header)))
     return header, rows
 
 

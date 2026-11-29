@@ -29,9 +29,8 @@ resolve() {
 
 CLAUDE_BIN="$(resolve claude)"
 CODEX_BIN="$(resolve codex)"
-GROK_BIN="$(resolve grok)"
 
-for pair in "claude:$CLAUDE_BIN" "codex:$CODEX_BIN" "grok:$GROK_BIN"; do
+for pair in "claude:$CLAUDE_BIN" "codex:$CODEX_BIN"; do
     name="${pair%%:*}"
     bin="${pair#*:}"
     case "$bin" in
@@ -57,7 +56,6 @@ sed \
     -e "s#@AGENT_STATUS_TUI@#$ENTRYPOINT#g" \
     -e "s#@CLAUDE_BIN@#$CLAUDE_BIN#g" \
     -e "s#@CODEX_BIN@#$CODEX_BIN#g" \
-    -e "s#@GROK_BIN@#$GROK_BIN#g" \
     -e "s#@PATH_FALLBACK@#$PATH_FALLBACK#g" \
     "$TEMPLATE" > "$UNIT_PATH"
 

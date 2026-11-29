@@ -30,7 +30,7 @@ from agentstatus.keepalive.core import (
     initial_state, iso, next_boundary,
 )
 from agentstatus.keepalive.persistence import STATE_SCHEMA, load_state, save_state
-from agentstatus.keepalive.providers import ClaudeKeepalive, CodexKeepalive, GrokKeepalive, PingResult
+from agentstatus.keepalive.providers import ClaudeKeepalive, CodexKeepalive, PingResult
 
 UTC = dt.timezone.utc
 KEEPALIVE_PACKAGE_ROOT = Path(keepalive.__file__).parent
@@ -341,9 +341,9 @@ class CycleRunnerTests(unittest.TestCase):
 
     def _agents(self, activity=None):
         providers = {key: NamedFakeProvider(key, self.clock, activity_at=activity)
-                    for key in ("claude", "codex", "grok")}
+                    for key in ("claude", "codex", "third")}
         agents = [(key, KeepaliveAgent(providers[key], self.root / f"{key}.json", clock=self.clock))
-                  for key in ("claude", "codex", "grok")]
+                  for key in ("claude", "codex", "third")]
         return providers, agents
 
     def runner(self, agents, **kwargs):
@@ -353,7 +353,7 @@ class CycleRunnerTests(unittest.TestCase):
         _providers, agents = self._agents()
         order_seen = []
         self.runner(agents).run(max_cycles=1, on_event=lambda r: order_seen.append(r["agent"]))
-        self.assertEqual(order_seen, ["claude", "codex", "grok"])
+        self.assertEqual(order_seen, ["claude", "codex", "third"])
 
     def test_stagger_is_exactly_5_seconds_between_agents(self):
         self.assertEqual(AGENT_STAGGER_SECONDS, 5)
@@ -366,7 +366,7 @@ class CycleRunnerTests(unittest.TestCase):
         )
         self.assertEqual(timestamps["claude"], boundary)
         self.assertEqual(timestamps["codex"], boundary + dt.timedelta(seconds=5))
-        self.assertEqual(timestamps["grok"], boundary + dt.timedelta(seconds=10))
+        self.assertEqual(timestamps["third"], boundary + dt.timedelta(seconds=10))
 
     def test_stagger_is_a_floor_a_slow_slot_pushes_later_slots_but_never_earlier(self):
         # Confirmed in real production (2026-09-20): sequential execution
@@ -385,10 +385,10 @@ class CycleRunnerTests(unittest.TestCase):
         providers = {
             "claude": SlowPingProvider("claude", clock, activity_at=None),  # PING, slow
             "codex": NamedFakeProvider("codex", clock, activity_at=None),   # PING, fast
-            "grok": NamedFakeProvider("grok", clock, activity_at=None),     # PING, fast
+            "third": NamedFakeProvider("third", clock, activity_at=None),     # PING, fast
         }
         agents = [(key, KeepaliveAgent(providers[key], self.root / f"{key}.json", clock=clock))
-                  for key in ("claude", "codex", "grok")]
+                  for key in ("claude", "codex", "third")]
         boundary = next_boundary(clock())
         timestamps = {}
         self.runner(agents).run(
@@ -401,8 +401,8 @@ class CycleRunnerTests(unittest.TestCase):
         # not earlier than its own nominal slot, and not exactly at +5s.
         self.assertEqual(timestamps["codex"], boundary + dt.timedelta(seconds=20))
         self.assertGreaterEqual(timestamps["codex"], boundary + dt.timedelta(seconds=AGENT_STAGGER_SECONDS))
-        self.assertEqual(timestamps["grok"], boundary + dt.timedelta(seconds=20))
-        self.assertGreaterEqual(timestamps["grok"], boundary + dt.timedelta(seconds=2 * AGENT_STAGGER_SECONDS))
+        self.assertEqual(timestamps["third"], boundary + dt.timedelta(seconds=20))
+        self.assertGreaterEqual(timestamps["third"], boundary + dt.timedelta(seconds=2 * AGENT_STAGGER_SECONDS))
 
     def test_slots_land_exactly_on_the_next_00_or_30(self):
         _providers, agents = self._agents()
@@ -432,9 +432,9 @@ class CycleRunnerTests(unittest.TestCase):
                 self.activity_checks += 1
                 return self.clock() - dt.timedelta(seconds=30)
 
-        providers = {key: AlwaysRecentProvider(key, self.clock) for key in ("claude", "codex", "grok")}
+        providers = {key: AlwaysRecentProvider(key, self.clock) for key in ("claude", "codex", "third")}
         agents = [(key, KeepaliveAgent(providers[key], self.root / f"{key}.json", clock=self.clock))
-                  for key in ("claude", "codex", "grok")]
+                  for key in ("claude", "codex", "third")]
         return providers, agents
 
     def test_every_agent_gets_an_event_every_cycle_including_skip(self):
@@ -458,20 +458,20 @@ class CycleRunnerTests(unittest.TestCase):
         clock = self.clock
         claude_provider = NamedFakeProvider("claude", clock, activity_at=clock())  # recent -> skip
         codex_provider = NamedFakeProvider("codex", clock, activity_at=None)       # none -> ping
-        grok_provider = NamedFakeProvider("grok", clock, activity_at=None)         # none -> ping
+        third_provider = NamedFakeProvider("third", clock, activity_at=None)         # none -> ping
         agents = [
             ("claude", KeepaliveAgent(claude_provider, self.root / "claude.json", clock=clock)),
             ("codex", KeepaliveAgent(codex_provider, self.root / "codex.json", clock=clock)),
-            ("grok", KeepaliveAgent(grok_provider, self.root / "grok.json", clock=clock)),
+            ("third", KeepaliveAgent(third_provider, self.root / "third.json", clock=clock)),
         ]
         events = {}
         self.runner(agents).run(max_cycles=1, on_event=lambda r: events.__setitem__(r["agent"], r))
         self.assertEqual(events["claude"]["action"], ACTION_SKIP)
         self.assertEqual(events["codex"]["action"], ACTION_PING)
-        self.assertEqual(events["grok"]["action"], ACTION_PING)
+        self.assertEqual(events["third"]["action"], ACTION_PING)
         self.assertEqual(claude_provider.pings, 0)
         self.assertEqual(codex_provider.pings, 1)
-        self.assertEqual(grok_provider.pings, 1)
+        self.assertEqual(third_provider.pings, 1)
 
     def test_one_agents_failure_does_not_prevent_the_others_slots(self):
         class ExplodingProvider(NamedFakeProvider):
@@ -483,10 +483,10 @@ class CycleRunnerTests(unittest.TestCase):
         agents = [("claude", KeepaliveAgent(exploding, self.root / "claude.json", clock=self.clock))] + agents[1:]
         events = []
         self.runner(agents).run(max_cycles=1, on_event=events.append)
-        self.assertEqual([e["agent"] for e in events], ["claude", "codex", "grok"])
+        self.assertEqual([e["agent"] for e in events], ["claude", "codex", "third"])
         self.assertEqual(events[0]["action"], "error")
         self.assertIn("boom", events[0]["ping_error"])
-        # codex and grok still ran their normal slot despite claude's crash.
+        # codex and third still ran their normal slot despite claude's crash.
         self.assertEqual(events[1]["action"], ACTION_PING)
         self.assertEqual(events[2]["action"], ACTION_PING)
 
@@ -547,33 +547,6 @@ class KeepaliveProviderTests(unittest.TestCase):
         self.assertEqual(argv[-1], "Reply only: OK")
         self.assertEqual(seen["kwargs"]["env"]["CODEX_HOME"], str(self.home))
 
-    def test_grok_command_is_minimal_non_interactive_reply_only_ok(self):
-        seen = {}
-        def fake_runner(argv, **kwargs):
-            seen["argv"] = argv
-            seen["kwargs"] = kwargs
-            return PingResult(True, None)
-        provider = GrokKeepalive(self.home, model="grok-fixture", runner=fake_runner)
-        result = provider.ping()
-        self.assertTrue(result.ok)
-        argv = seen["argv"]
-        self.assertEqual(argv[0], "grok")
-        self.assertEqual(argv[1:3], ["-m", "grok-fixture"])
-        self.assertNotIn("--sandbox", argv)
-        self.assertIn("--permission-mode", argv)
-        self.assertIn("dontAsk", argv)
-        self.assertIn("--disable-web-search", argv)
-        self.assertIn("--no-subagents", argv)
-        self.assertIn("--max-turns", argv)
-        self.assertEqual(argv[-1], "Reply only: OK")
-        self.assertEqual(seen["kwargs"]["env"]["GROK_HOME"], str(self.home))
-
-    # -- Live bug regression: keepalive must never force a model choice.
-    # Confirmed live failure: Codex received "-m unused" and rejected it
-    # outright ("Model metadata for `unused` not found"). No provider may
-    # ever be given a fabricated/sentinel model string, and none may be
-    # given -m/--model at all unless the caller explicitly asked for one.
-
     def test_default_codex_command_has_no_model_flag_and_no_unused_sentinel(self):
         seen = {}
         def fake_runner(argv, **kwargs):
@@ -605,24 +578,10 @@ class KeepaliveProviderTests(unittest.TestCase):
             "--tools", "", "-p", "Reply only: OK",
         ])
 
-    def test_default_grok_command_has_no_model_flag(self):
-        seen = {}
-        def fake_runner(argv, **kwargs):
-            seen["argv"] = argv
-            return PingResult(True, None)
-        provider = GrokKeepalive(self.home, runner=fake_runner)  # no model given
-        provider.ping()
-        argv = seen["argv"]
-        self.assertNotIn("-m", argv)
-        self.assertNotIn("unused", argv)
-        self.assertEqual(argv[0], "grok")
-        self.assertEqual(argv[-1], "Reply only: OK")
-
     def test_explicit_model_is_still_added_when_the_caller_asks_for_one(self):
         for provider_cls, flag in (
             (ClaudeKeepalive, "--model"),
             (CodexKeepalive, "-m"),
-            (GrokKeepalive, "-m"),
         ):
             with self.subTest(provider=provider_cls.__name__):
                 seen = {}
@@ -673,20 +632,9 @@ class KeepaliveProviderTests(unittest.TestCase):
         activity = provider.detect_activity()
         self.assertEqual(activity, dt.datetime.fromtimestamp(1_750_000_000, UTC))
 
-    def test_grok_activity_is_newest_session_file_mtime(self):
-        sessions = self.home / "sessions" / "abc"
-        sessions.mkdir(parents=True)
-        summary = sessions / "summary.json"
-        summary.write_text("{}")
-        os.utime(summary, (1_760_000_000, 1_760_000_000))
-        provider = GrokKeepalive(self.home)
-        activity = provider.detect_activity()
-        self.assertEqual(activity, dt.datetime.fromtimestamp(1_760_000_000, UTC))
-
     def test_activity_is_none_when_no_session_directory_exists(self):
         self.assertIsNone(ClaudeKeepalive(self.home).detect_activity())
         self.assertIsNone(CodexKeepalive(self.home).detect_activity())
-        self.assertIsNone(GrokKeepalive(self.home).detect_activity())
 
     def test_nonzero_exit_is_fail_with_short_error(self):
         result = keepalive_providers.run_command(
@@ -707,12 +655,12 @@ class KeepaliveCliTests(unittest.TestCase):
         # ("unused") or a hardcoded name -- model stays None end-to-end.
         args = keepalive_cli.build_parser().parse_args(["--state-dir", "/tmp/does-not-matter"])
         self.assertIsNone(args.model)
-        for key in ("claude", "codex", "grok"):
+        for key in ("claude", "codex"):
             provider = keepalive_cli._build_provider(key, args)
             self.assertIsNone(provider.model)
 
     def test_once_pings_each_agent_exactly_once_immediately_with_zero_waits(self):
-        calls = {"claude": 0, "codex": 0, "grok": 0}
+        calls = {"claude": 0, "codex": 0}
 
         def make_runner(agent_key):
             def runner(argv, **kwargs):
@@ -726,21 +674,18 @@ class KeepaliveCliTests(unittest.TestCase):
                               side_effect=lambda *a, **kw: ClaudeKeepalive(*a, **{**kw, "runner": make_runner("claude")})), \
                  patch.object(keepalive_cli, "CodexKeepalive",
                               side_effect=lambda *a, **kw: CodexKeepalive(*a, **{**kw, "runner": make_runner("codex")})), \
-                 patch.object(keepalive_cli, "GrokKeepalive",
-                              side_effect=lambda *a, **kw: GrokKeepalive(*a, **{**kw, "runner": make_runner("grok")})), \
                  redirect_stdout(io.StringIO()) as out:
                 start = time.monotonic()
                 rc = keepalive_cli.main(["--once", "--state-dir", str(state_dir), "--model", "fixture"])
                 elapsed = time.monotonic() - start
 
         self.assertEqual(rc, 0)
-        self.assertEqual(calls, {"claude": 1, "codex": 1, "grok": 1})
+        self.assertEqual(calls, {"claude": 1, "codex": 1})
         self.assertLess(elapsed, 5, "must return immediately, never wait for a cycle boundary")
         rendered = out.getvalue()
         self.assertIn("AGENT", rendered)
         self.assertIn("CLAUDE", rendered)
         self.assertIn("CODEX", rendered)
-        self.assertIn("GROK", rendered)
         self.assertIn("ok", rendered)
 
 
@@ -759,7 +704,7 @@ class KeepaliveCliDispatchTests(unittest.TestCase):
              redirect_stdout(io.StringIO()):
             rc = keepalive_cli.main(["--once", "--state-dir", tmp, "--model", "fixture"])
         self.assertEqual(rc, 0)
-        self.assertEqual(ping_once.call_count, 3)
+        self.assertEqual(ping_once.call_count, 2)
         run.assert_not_called()
 
     def test_continuous_mode_calls_cycle_runner_never_ping_once(self):
@@ -795,7 +740,7 @@ class KeepaliveCycleNowTests(unittest.TestCase):
         fixed_records = [
             {"agent": key, "action": ACTION_SKIP, "timestamp": iso(dt.datetime.now(UTC)),
              "last_activity": iso(dt.datetime.now(UTC)), "ping_status": None, "ping_error": None}
-            for key in ("claude", "codex", "grok")
+            for key in ("claude", "codex")
         ]
 
         def fake_run_cycle(self, boundary, on_event=None):
@@ -846,7 +791,7 @@ class KeepaliveCycleNowTests(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
     def _fake_providers(self, clock, activity):
-        return {key: NamedFakeProvider(key, clock, activity_at=activity) for key in ("claude", "codex", "grok")}
+        return {key: NamedFakeProvider(key, clock, activity_at=activity) for key in ("claude", "codex")}
 
     def _fake_cycle_runner_factory(self, clock):
         # main() constructs its own CycleRunner internally with the real
@@ -887,7 +832,7 @@ class KeepaliveCycleNowTests(unittest.TestCase):
                  redirect_stdout(io.StringIO()):
                 rc = keepalive_cli.main(["--cycle-now", "--state-dir", str(state_dir), "--model", "fixture"])
             self.assertEqual(rc, 0)
-            for key in ("claude", "codex", "grok"):
+            for key in ("claude", "codex"):
                 self.assertEqual(providers[key].pings, 0)
                 events = keepalive_history_module.load_events(keepalive_history_module.history_path(state_dir, key))
                 self.assertEqual(len(events), 1)
@@ -907,17 +852,17 @@ class KeepaliveCycleNowTests(unittest.TestCase):
                  redirect_stdout(io.StringIO()):
                 rc = keepalive_cli.main(["--cycle-now", "--state-dir", str(state_dir), "--model", "fixture"])
             self.assertEqual(rc, 0)
-            for key in ("claude", "codex", "grok"):
+            for key in ("claude", "codex"):
                 self.assertEqual(providers[key].pings, 1)
                 events = keepalive_history_module.load_events(keepalive_history_module.history_path(state_dir, key))
                 self.assertEqual(len(events), 1)
                 self.assertEqual(events[0]["action"], ACTION_PING)
                 self.assertEqual(events[0]["ping_status"], "ok")
 
-    def test_cycle_now_uses_fixed_order_and_0_5_10_second_stagger(self):
+    def test_cycle_now_uses_fixed_order_and_0_5_second_stagger(self):
         # Verifies the real stagger timing end-to-end through main() -- not
         # just at the CycleRunner level (already covered separately in
-        # CycleRunnerTests) -- without waiting 10 real seconds, via the same
+        # CycleRunnerTests) -- without waiting real seconds, via the same
         # fake-clock CycleRunner injection as the tests above.
         clock = Clock()
         providers = self._fake_providers(clock, activity=None)
@@ -934,11 +879,10 @@ class KeepaliveCycleNowTests(unittest.TestCase):
                 rc = keepalive_cli.main(["--cycle-now", "--state-dir", str(state_dir), "--model", "fixture"])
             self.assertEqual(rc, 0)
             timestamps = {}
-            for key in ("claude", "codex", "grok"):
+            for key in ("claude", "codex"):
                 events = keepalive_history_module.load_events(keepalive_history_module.history_path(state_dir, key))
                 timestamps[key] = dt.datetime.fromisoformat(events[0]["timestamp"].replace("Z", "+00:00"))
         self.assertEqual((timestamps["codex"] - timestamps["claude"]).total_seconds(), AGENT_STAGGER_SECONDS)
-        self.assertEqual((timestamps["grok"] - timestamps["claude"]).total_seconds(), 2 * AGENT_STAGGER_SECONDS)
 
     def test_cycle_now_one_agents_failure_does_not_block_the_others(self):
         clock = Clock()
@@ -948,9 +892,8 @@ class KeepaliveCycleNowTests(unittest.TestCase):
                 raise RuntimeError("boom")
 
         providers = {
-            "claude": NamedFakeProvider("claude", clock, activity_at=None),
-            "codex": ExplodingProvider("codex", clock, activity_at=None),
-            "grok": NamedFakeProvider("grok", clock, activity_at=None),
+            "claude": ExplodingProvider("claude", clock, activity_at=None),
+            "codex": NamedFakeProvider("codex", clock, activity_at=None),
         }
         fixed = _fixture_snapshot()
         with tempfile.TemporaryDirectory() as tmp:
@@ -965,11 +908,9 @@ class KeepaliveCycleNowTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             claude_events = keepalive_history_module.load_events(keepalive_history_module.history_path(state_dir, "claude"))
             codex_events = keepalive_history_module.load_events(keepalive_history_module.history_path(state_dir, "codex"))
-            grok_events = keepalive_history_module.load_events(keepalive_history_module.history_path(state_dir, "grok"))
-        self.assertEqual(claude_events[0]["action"], ACTION_PING)
-        self.assertEqual(codex_events[0]["action"], "error")
-        self.assertIn("boom", codex_events[0]["ping_error"])
-        self.assertEqual(grok_events[0]["action"], ACTION_PING)  # grok's own slot still ran
+        self.assertEqual(claude_events[0]["action"], "error")
+        self.assertIn("boom", claude_events[0]["ping_error"])
+        self.assertEqual(codex_events[0]["action"], ACTION_PING)  # codex's own slot still ran
 
     def test_cycle_now_does_not_change_the_next_00_30_boundary_computation(self):
         # Structural: --cycle-now must never call next_boundary() at all --
@@ -981,7 +922,7 @@ class KeepaliveCycleNowTests(unittest.TestCase):
     def test_once_is_unaffected_by_cycle_now_existing(self):
         # Regression: --once must still be the forced, parallel, no-activity-
         # check ping_once() path, completely unchanged.
-        calls = {"claude": 0, "codex": 0, "grok": 0}
+        calls = {"claude": 0, "codex": 0}
 
         def make_runner(agent_key):
             def runner(argv, **kwargs):
@@ -995,14 +936,12 @@ class KeepaliveCycleNowTests(unittest.TestCase):
                               side_effect=lambda *a, **kw: ClaudeKeepalive(*a, **{**kw, "runner": make_runner("claude")})), \
                  patch.object(keepalive_cli, "CodexKeepalive",
                               side_effect=lambda *a, **kw: CodexKeepalive(*a, **{**kw, "runner": make_runner("codex")})), \
-                 patch.object(keepalive_cli, "GrokKeepalive",
-                              side_effect=lambda *a, **kw: GrokKeepalive(*a, **{**kw, "runner": make_runner("grok")})), \
                  redirect_stdout(io.StringIO()) as out:
                 start = time.monotonic()
                 rc = keepalive_cli.main(["--once", "--state-dir", str(state_dir), "--model", "fixture"])
                 elapsed = time.monotonic() - start
         self.assertEqual(rc, 0)
-        self.assertEqual(calls, {"claude": 1, "codex": 1, "grok": 1})
+        self.assertEqual(calls, {"claude": 1, "codex": 1})
         self.assertLess(elapsed, 5, "--once must still return immediately, unaffected by --cycle-now")
 
 

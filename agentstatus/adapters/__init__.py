@@ -5,8 +5,8 @@ Each module exposes ``KEY``, ``DISPLAY_NAME``, ``detect(env) -> Detection`` and
 plus one list entry here; the renderer and the refresh loop never change.
 """
 
-from . import claude, codex, grok
+from . import claude, codex, zai
 
-ADAPTERS = (codex, claude, grok)
+ADAPTERS = (codex, claude, zai)
 
-__all__ = ["ADAPTERS", "codex", "claude", "grok"]
+__all__ = ["ADAPTERS", "codex", "claude", "zai"]

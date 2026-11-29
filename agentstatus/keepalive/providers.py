@@ -137,33 +137,3 @@ class CodexKeepalive:
                 argv += ["-m", self.model]
             argv += ["-C", scratch, self.prompt]
             return self.runner(argv, env=env)
-
-
-class GrokKeepalive:
-    key = "grok"
-    display_name = "GROK"
-
-    def __init__(self, home: Path, *, model: str | None = None, prompt: str = PROMPT,
-                 command: list[str] | None = None, scratch_root: Path | None = None,
-                 runner: Callable[..., PingResult] = run_command):
-        self.home = home
-        self.model = model
-        self.prompt = prompt
-        self.command = list(command or ["grok"])
-        self.scratch_root = scratch_root
-        self.runner = runner
-
-    def detect_activity(self) -> dt.datetime | None:
-        return _latest_mtime(self.home / "sessions", "**/*")
-
-    def ping(self) -> PingResult:
-        env = os.environ.copy()
-        env["GROK_HOME"] = str(self.home)
-        with tempfile.TemporaryDirectory(prefix="agent-status-keepalive-grok-", dir=self.scratch_root) as scratch:
-            argv = list(self.command)
-            if self.model:
-                argv += ["-m", self.model]
-            argv += ["--cwd", scratch, "--output-format", "json",
-                     "--permission-mode", "dontAsk", "--disable-web-search", "--no-subagents",
-                     "--max-turns", "1", "-p", self.prompt]
-            return self.runner(argv, env=env)

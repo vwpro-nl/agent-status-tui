@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="agent-status-tui",
-        description="Compact one-table status for the local Codex / Claude / Grok agents.",
+        description="Compact one-table status for the local Codex / Claude / Z.ai agents.",
     )
     parser.add_argument("--once", action="store_true", help="render once and exit")
     parser.add_argument(

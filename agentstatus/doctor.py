@@ -40,7 +40,7 @@ from .keepalive.history import RETENTION_DAYS as HISTORY_RETENTION_DAYS
 from .keepalive.history import history_path as keepalive_history_path
 from .keepalive.history import load_events_with_stats as load_keepalive_history
 from .keepalive.persistence import PersistenceError, load_state
-from .keepalive.providers import ClaudeKeepalive, CodexKeepalive, GrokKeepalive
+from .keepalive.providers import ClaudeKeepalive, CodexKeepalive
 
 UNIT_NAME = "agent-status-keepalive.service"
 EXPECTED_CYCLE_SECONDS = 1800  # every wall-clock :00 and :30
@@ -162,7 +162,7 @@ def check_executable_coherence(unit_path: Path | None = None) -> CheckResult:
     if "keepalive" not in arguments or "--service" not in arguments:
         return ("executable coherence", False,
                 f"ExecStart does not invoke 'keepalive --service': {exec_line!r}")
-    missing_flags = [flag for flag in ("--claude-command", "--codex-command", "--grok-command")
+    missing_flags = [flag for flag in ("--claude-command", "--codex-command")
                      if flag not in arguments]
     if missing_flags:
         return ("executable coherence", "warn",
@@ -195,11 +195,11 @@ def check_cycle_configuration() -> CheckResult:
 
 
 def check_providers_present() -> CheckResult:
-    expected = ("claude", "codex", "grok")
+    expected = ("claude", "codex")
     if tuple(KEEPALIVE_AGENTS) != expected:
         return ("providers", False, f"AGENTS={KEEPALIVE_AGENTS!r}, expected {expected!r}")
     mismatched = [key for cls, key in
-                 ((ClaudeKeepalive, "claude"), (CodexKeepalive, "codex"), (GrokKeepalive, "grok"))
+                 ((ClaudeKeepalive, "claude"), (CodexKeepalive, "codex"))
                  if getattr(cls, "key", None) != key]
     if mismatched:
         return ("providers", False, f"provider class key mismatch for: {', '.join(mismatched)}")

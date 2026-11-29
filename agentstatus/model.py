@@ -141,15 +141,16 @@ class Detection:
 class AgentStatus:
     """The single row the renderer draws for one agent."""
 
-    key: str                         # "codex" | "claude" | "grok"
+    key: str                         # "codex" | "claude" | "zai"
     display_name: str                # "CODEX"
     five_hour: Window | None         # None -> provider exposes no 5h-equivalent
     weekly: Window | None            # None -> provider exposes no weekly-equivalent
     freshness_kind: str              # "live" | "cache" | "activity" | "none"
     source_age: float | None         # seconds; frozen between data refreshes
     last_activity: float | None      # epoch seconds; ordering key only
-    availability: str                # "ok" | "no-capacity-data" | "error"
+    availability: str                # "ok" | "no-capacity-data" | "stale" | "error"
     detail: str | None = None        # short note / error text
+    note: str | None = None          # optional muted second line under the row
 
 
 # --- compact age --------------------------------------------------------------
@@ -177,9 +178,8 @@ def format_reset(remaining_seconds: float) -> str:
     """Compact reset countdown with the subordinate unit always zero-padded to
     two digits: ``29m`` / ``2h03m`` / ``6d18h`` / ``now``.
 
-    This is the single place countdown text is produced -- both real window
-    resets and the Grok unsupported-5h placeholder go through it, so
-    ``5h0m`` / ``2d1h`` never leak out as ``5h00m`` / ``2d01h``.
+    This is the single place countdown text is produced, so ``5h0m`` /
+    ``2d1h`` never leak out as ``5h00m`` / ``2d01h``.
     """
     if remaining_seconds <= 0:
         return "now"

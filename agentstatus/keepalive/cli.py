@@ -1,4 +1,4 @@
-"""``agent-status-tui keepalive``: runs Claude/Codex/Grok keepalive pings.
+"""``agent-status-tui keepalive``: runs Claude/Codex keepalive pings.
 
 Production cadence is fixed wall-clock cycles at every ``:00`` and ``:30``
 (see :mod:`agentstatus.keepalive.core`), visiting agents in one fixed order
@@ -47,12 +47,13 @@ from . import history as keepalive_history
 from . import observe as keepalive_observe
 from . import render as keepalive_render
 from .core import CycleRunner, KeepaliveAgent, utc_now
-from .providers import ClaudeKeepalive, CodexKeepalive, GrokKeepalive
+from .providers import ClaudeKeepalive, CodexKeepalive
 
-# Fixed, canonical agent order -- unchanged from before this cycle redesign.
-# Every cycle visits agents in exactly this order; changing it changes which
-# agent lands on which stagger offset, so it is not changed casually.
-AGENTS: tuple[str, ...] = ("claude", "codex", "grok")
+# Fixed, canonical agent order. Every cycle visits agents in exactly this
+# order; changing it changes which agent lands on which stagger offset, so it
+# is not changed casually. Z.ai is deliberately absent: it is shown on the
+# dashboard only and never pinged (no model calls).
+AGENTS: tuple[str, ...] = ("claude", "codex")
 CSI = "\x1b["
 
 # How long to back off before restarting the cycle loop after an unexpected
@@ -77,11 +78,6 @@ def _build_provider(agent: str, args: argparse.Namespace) -> Any:
             args.codex_home, model=args.model, prompt=args.prompt,
             command=shlex.split(args.codex_command), scratch_root=args.scratch_dir,
         )
-    if agent == "grok":
-        return GrokKeepalive(
-            args.grok_home, model=args.model, prompt=args.prompt,
-            command=shlex.split(args.grok_command), scratch_root=args.scratch_dir,
-        )
     return ClaudeKeepalive(
         args.claude_home, model=args.model, prompt=args.prompt,
         command=shlex.split(args.claude_command),
@@ -92,8 +88,6 @@ def _observe_for(key: str, args: argparse.Namespace) -> keepalive_observe.Snapsh
     if key == "codex":
         return keepalive_observe.observe(
             "codex", codex_home=args.codex_home, codex_command=shlex.split(args.codex_command))
-    if key == "grok":
-        return keepalive_observe.observe("grok", grok_home=args.grok_home)
     return keepalive_observe.observe("claude", claude_home=args.claude_home)
 
 
@@ -205,17 +199,15 @@ def _supervised_run(runner: CycleRunner, on_event: Any = None, on_wait: Any = No
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-status-tui keepalive")
     parser.add_argument("--model",
-                        help="explicit provider model for all three agents; omit to let each "
+                        help="explicit provider model for all agents; omit to let each "
                              "provider CLI use its own configured default")
     parser.add_argument("--prompt", default="Reply only: OK")
     parser.add_argument("--scratch-dir", type=Path,
-                        help="parent directory for temporary probe workspaces (Codex and Grok)")
+                        help="parent directory for temporary probe workspaces (Codex)")
     parser.add_argument("--claude-command", default="claude")
     parser.add_argument("--claude-home", type=Path, default=Path.home() / ".claude")
     parser.add_argument("--codex-command", default="codex")
     parser.add_argument("--codex-home", type=Path, default=Path.home() / ".codex")
-    parser.add_argument("--grok-command", default="grok")
-    parser.add_argument("--grok-home", type=Path, default=Path.home() / ".grok")
     parser.add_argument("--state-dir", type=Path, default=default_root())
     parser.add_argument("--once", action="store_true",
                         help="fire one immediate, forced ping per agent right now (no wait, no "
@@ -378,7 +370,7 @@ def main(argv: list[str]) -> int:
     if args.cycle_now:
         # Manual production diagnostic: exactly one normal, activity-aware
         # cycle, routed through the exact same CycleRunner.run_cycle() the
-        # real :00/:30 schedule uses -- fixed agent order, the same 0/5/10s
+        # real :00/:30 schedule uses -- fixed agent order, the same 0/5s
         # stagger, the same PING/SKIP decision, and the same on_event
         # (history/observation) callback the continuous scheduler uses
         # below. The only difference from a real cycle is the boundary

@@ -19,8 +19,8 @@ docstring and ``KeepaliveAgent.run_slot()``'s contract):
   successful ping is not proof the provider counted it as usage.
 - ``5H``/``RESET``/``WEEK``/``RESET`` -- whatever the provider's own native
   quota/reset surface reported right after this slot (PING or SKIP alike --
-  see ``observe``), or ``--`` when that provider has no such source (e.g.
-  Grok's 5h) or the read could not be completed. An unchanged percentage is
+  see ``observe``), or ``--`` when that provider has no such source or
+  the read could not be completed. An unchanged percentage is
   not, by itself, treated or labelled as evidence of failure here -- it is
   simply what was observed.
 """

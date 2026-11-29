@@ -22,7 +22,7 @@ from agentstatus.keepalive import cli as keepalive_cli
 from agentstatus.keepalive import history
 from agentstatus.keepalive import observe
 from agentstatus.keepalive import render
-from agentstatus.keepalive.providers import ClaudeKeepalive, CodexKeepalive, GrokKeepalive, PingResult
+from agentstatus.keepalive.providers import ClaudeKeepalive, CodexKeepalive, PingResult
 
 UTC = dt.timezone.utc
 
@@ -75,16 +75,16 @@ class HistoryPersistenceTests(unittest.TestCase):
 
     def test_chronological_sort_across_agents(self):
         base = dt.datetime(2026, 9, 20, 0, 0, tzinfo=UTC)
-        codex_path, claude_path, grok_path = (self.root / f"{a}.jsonl" for a in ("codex", "claude", "grok"))
+        codex_path, claude_path, third_path = (self.root / f"{a}.jsonl" for a in ("codex", "claude", "third"))
         # Recorded out of chronological order on purpose.
         history.record_event(claude_path, make_event("claude", base + dt.timedelta(minutes=18)), now=base)
         history.record_event(codex_path, make_event("codex", base + dt.timedelta(minutes=0)), now=base)
-        history.record_event(grok_path, make_event("grok", base + dt.timedelta(minutes=30)), now=base)
+        history.record_event(third_path, make_event("third", base + dt.timedelta(minutes=30)), now=base)
         history.record_event(codex_path, make_event("codex", base + dt.timedelta(minutes=33)), now=base)
 
-        merged = history.merge_chronological([codex_path, claude_path, grok_path])
+        merged = history.merge_chronological([codex_path, claude_path, third_path])
         agents_in_order = [e["agent"] for e in merged]
-        self.assertEqual(agents_in_order, ["codex", "claude", "grok", "codex"])
+        self.assertEqual(agents_in_order, ["codex", "claude", "third", "codex"])
         timestamps = [e["timestamp"] for e in merged]
         self.assertEqual(timestamps, sorted(timestamps))
 
@@ -92,10 +92,10 @@ class HistoryPersistenceTests(unittest.TestCase):
         now = dt.datetime(2026, 9, 20, 3, 0, tzinfo=UTC)
         codex_path = self.root / "codex.jsonl"
         claude_path = self.root / "claude.jsonl"
-        grok_path = self.root / "grok.jsonl"
+        third_path = self.root / "third.jsonl"
         history.record_event(codex_path, make_event("codex", now), now=now)
         self.assertFalse(claude_path.exists())
-        self.assertFalse(grok_path.exists())
+        self.assertFalse(third_path.exists())
         self.assertEqual(len(history.load_events(codex_path)), 1)
 
     def test_retention_prunes_events_older_than_16_days(self):
@@ -262,144 +262,12 @@ class ObserveClaudeTests(unittest.TestCase):
                     self.fail(f"credentials path used as a call argument: {arg.value!r}")
 
 
-class ObserveGrokTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.home = Path(self.temp.name)
-
-    def tearDown(self):
-        self.temp.cleanup()
-
-    def test_no_auth_file_is_unavailable(self):
-        snapshot = observe.observe_grok(self.home)
-        self.assertEqual(snapshot.status, "unavailable")
-        self.assertIn("credential", snapshot.detail)
-
-    def test_only_refresh_token_present_is_unavailable(self):
-        import json
-        (self.home / "auth.json").write_text(json.dumps({
-            "default": {"refresh_token": "should-never-be-used"},
-        }))
-        snapshot = observe.observe_grok(self.home)
-        self.assertEqual(snapshot.status, "unavailable")
-
-    def test_expired_key_is_not_used(self):
-        import json
-        (self.home / "auth.json").write_text(json.dumps({
-            "default": {"key": "expired-token", "expires_at": "2000-01-01T00:00:00Z"},
-        }))
-        snapshot = observe.observe_grok(self.home)
-        self.assertEqual(snapshot.status, "unavailable")
-
-    def test_valid_token_reaches_billing_request_and_maps_weekly_window(self):
-        import json
-        future = (dt.datetime.now(UTC) + dt.timedelta(days=1)).isoformat().replace("+00:00", "Z")
-        (self.home / "auth.json").write_text(json.dumps({
-            "default": {"key": "live-token", "expires_at": future},
-        }))
-        seen = {}
-
-        def fake_billing_request(token):
-            seen["token"] = token
-            return {
-                "config": {
-                    "creditUsagePercent": 12,
-                    "currentPeriod": {
-                        "type": observe.GROK_WEEKLY_PERIOD,
-                        "start": "2026-09-15T00:00:00Z",
-                        "end": "2026-09-22T00:00:00Z",
-                    },
-                },
-            }
-
-        with patch.object(observe, "_grok_billing_request", side_effect=fake_billing_request):
-            snapshot = observe.observe_grok(self.home)
-        self.assertEqual(seen["token"], "live-token")
-        self.assertEqual(snapshot.status, "ok")
-        self.assertIsNone(snapshot.five_hour, "Grok has no native 5h source; must never be fabricated")
-        self.assertAlmostEqual(snapshot.weekly.used_percent, 12.0)
-        self.assertEqual(snapshot.weekly.resets_at, "2026-09-22T00:00:00Z")
-
-    def test_weekly_period_present_but_null_percent_keeps_the_reset(self):
-        # Live-observed shape (2026-09-20): currentPeriod.type is correctly
-        # weekly with real start/end bounds, but creditUsagePercent itself
-        # came back null from Grok's billing endpoint. Percentage and reset
-        # are independent facts: the official Grok TUI renders a missing
-        # percent as 0% (a client-side fallback, not a proven server
-        # value), which this project must not copy -- used_percent stays
-        # unknown (None, rendered "--"), while the genuinely reported reset
-        # is still used and shown, not thrown away along with the percent.
-        import json
-        future = (dt.datetime.now(UTC) + dt.timedelta(days=1)).isoformat().replace("+00:00", "Z")
-        (self.home / "auth.json").write_text(json.dumps({
-            "default": {"key": "live-token", "expires_at": future},
-        }))
-
-        def fake_billing_request(token):
-            return {
-                "config": {
-                    "creditUsagePercent": None,
-                    "currentPeriod": {
-                        "type": observe.GROK_WEEKLY_PERIOD,
-                        "start": "2026-09-19T16:26:02Z", "end": "2026-09-26T16:26:02Z",
-                    },
-                },
-            }
-
-        with patch.object(observe, "_grok_billing_request", side_effect=fake_billing_request):
-            snapshot = observe.observe_grok(self.home)
-        self.assertEqual(snapshot.status, "ok")
-        self.assertIsNotNone(snapshot.weekly)
-        self.assertIsNone(snapshot.weekly.used_percent)          # never fabricated as 0%
-        self.assertEqual(snapshot.weekly.resets_at, "2026-09-26T16:26:02Z")  # reset kept
-
-    def test_weekly_period_present_percent_and_reset_both_missing_is_unavailable(self):
-        import json
-        future = (dt.datetime.now(UTC) + dt.timedelta(days=1)).isoformat().replace("+00:00", "Z")
-        (self.home / "auth.json").write_text(json.dumps({
-            "default": {"key": "live-token", "expires_at": future},
-        }))
-
-        def fake_billing_request(token):
-            return {"config": {"creditUsagePercent": None,
-                               "currentPeriod": {"type": observe.GROK_WEEKLY_PERIOD}}}
-
-        with patch.object(observe, "_grok_billing_request", side_effect=fake_billing_request):
-            snapshot = observe.observe_grok(self.home)
-        self.assertEqual(snapshot.status, "unavailable")
-        self.assertIsNone(snapshot.weekly)
-
-    def test_non_weekly_period_gives_a_different_reason(self):
-        import json
-        future = (dt.datetime.now(UTC) + dt.timedelta(days=1)).isoformat().replace("+00:00", "Z")
-        (self.home / "auth.json").write_text(json.dumps({
-            "default": {"key": "live-token", "expires_at": future},
-        }))
-
-        def fake_billing_request(token):
-            return {"config": {"creditUsagePercent": 5, "currentPeriod": {"type": "USAGE_PERIOD_TYPE_DAILY"}}}
-
-        with patch.object(observe, "_grok_billing_request", side_effect=fake_billing_request):
-            snapshot = observe.observe_grok(self.home)
-        self.assertEqual(snapshot.status, "unavailable")
-        self.assertIn("not weekly", snapshot.detail)
-
-    def test_billing_request_failure_is_unavailable_not_raised(self):
-        import json
-        future = (dt.datetime.now(UTC) + dt.timedelta(days=1)).isoformat().replace("+00:00", "Z")
-        (self.home / "auth.json").write_text(json.dumps({
-            "default": {"key": "live-token", "expires_at": future},
-        }))
-        with patch.object(observe, "_grok_billing_request", side_effect=OSError("network down")):
-            snapshot = observe.observe_grok(self.home)
-        self.assertEqual(snapshot.status, "unavailable")
-        self.assertNotIn("network down", snapshot.detail or "")
-
-    def test_never_reads_refresh_token_field_structurally(self):
+class ObserveNetworkTests(unittest.TestCase):
+    def test_observe_makes_no_network_calls_structurally(self):
         import inspect
         source = inspect.getsource(observe)
-        self.assertNotIn('"refresh_token"', source)
-        self.assertNotIn("'refresh_token'", source)
+        for needle in ("urllib", "http.client", "socket"):
+            self.assertNotIn(needle, source)
 
 
 class ObserveCodexTests(unittest.TestCase):
@@ -535,7 +403,7 @@ class RenderDisplayContractTests(unittest.TestCase):
         self.assertRegex(line, r"PING\s+--\s+OK\b")
 
     def test_ping_failed_event_shows_action_ping_and_ping_failed(self):
-        event = make_event("grok", dt.datetime(2026, 9, 20, 12, 0, tzinfo=UTC), action="ping",
+        event = make_event("codex", dt.datetime(2026, 9, 20, 12, 0, tzinfo=UTC), action="ping",
                            ping_status="fail", ping_error="exit 1")
         line = render.render_event(event)
         self.assertRegex(line, r"PING\s+--\s+FAILED\b")
@@ -561,7 +429,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(render.format_reset("2026-09-20T00:00:00Z", "2026-09-20T00:05:00Z"), "now")
 
     def test_provider_without_5h_source_renders_dashdash(self):
-        event = make_event("grok", dt.datetime(2026, 9, 20, tzinfo=UTC),
+        event = make_event("codex", dt.datetime(2026, 9, 20, tzinfo=UTC),
                            five_hour=None, weekly={"used_percent": 12, "resets_at": None})
         line = render.render_event(event)
         columns = [c.strip() for c in line.split("  ") if c.strip()]
@@ -579,8 +447,8 @@ class RenderTests(unittest.TestCase):
         self.assertIn("--", line)
 
     def test_ping_failure_shows_fail_and_the_error_text(self):
-        event = make_event("grok", dt.datetime(2026, 9, 20, tzinfo=UTC), ping_status="fail",
-                           ping_error="grok exited 1: 402 quota exhausted")
+        event = make_event("codex", dt.datetime(2026, 9, 20, tzinfo=UTC), ping_status="fail",
+                           ping_error="codex exited 1: 402 quota exhausted")
         line = render.render_event(event)
         self.assertIn("FAIL", line)
         self.assertIn("402 quota exhausted", line)
@@ -590,7 +458,7 @@ class RenderTests(unittest.TestCase):
         events = [
             make_event("codex", base + dt.timedelta(minutes=33)),
             make_event("claude", base + dt.timedelta(minutes=18)),
-            make_event("grok", base + dt.timedelta(minutes=30)),
+            make_event("third", base + dt.timedelta(minutes=30)),
         ]
         rendered = render.render_events(events)
         # Rendered in the order given (callers are responsible for sorting
@@ -598,7 +466,7 @@ class RenderTests(unittest.TestCase):
         lines = [l for l in rendered.splitlines() if not l.strip().startswith(("provider status", "ping error"))]
         self.assertEqual(lines[1].split()[2], "CODEX")
         self.assertEqual(lines[2].split()[2], "CLAUDE")
-        self.assertEqual(lines[3].split()[2], "GROK")
+        self.assertEqual(lines[3].split()[2], "THIRD")
 
 
 class KeepaliveCliHistoryWiringTests(unittest.TestCase):
@@ -614,21 +482,19 @@ class KeepaliveCliHistoryWiringTests(unittest.TestCase):
                         side_effect=lambda *a, **kw: ClaudeKeepalive(*a, **{**kw, "runner": self._fake_runner})),
             patch.object(keepalive_cli, "CodexKeepalive",
                         side_effect=lambda *a, **kw: CodexKeepalive(*a, **{**kw, "runner": self._fake_runner})),
-            patch.object(keepalive_cli, "GrokKeepalive",
-                        side_effect=lambda *a, **kw: GrokKeepalive(*a, **{**kw, "runner": self._fake_runner})),
         )
 
     def test_once_mode_records_one_history_event_per_agent(self):
         fixed = observe.Snapshot("unavailable", None, None, "fixture")
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "state"
-            p1, p2, p3 = self._patched_providers()
-            with p1, p2, p3, \
+            p1, p2 = self._patched_providers()
+            with p1, p2, \
                  patch.object(keepalive_cli.keepalive_observe, "observe", return_value=fixed), \
                  redirect_stdout(io.StringIO()):
                 rc = keepalive_cli.main(["--once", "--state-dir", str(state_dir), "--model", "fixture"])
             self.assertEqual(rc, 0)
-            for agent in ("claude", "codex", "grok"):
+            for agent in ("claude", "codex"):
                 events = history.load_events(history.history_path(state_dir, agent))
                 self.assertEqual(len(events), 1)
                 self.assertEqual(events[0]["agent"], agent)
@@ -638,9 +504,9 @@ class KeepaliveCliHistoryWiringTests(unittest.TestCase):
         fixed = observe.Snapshot("unavailable", None, None, "fixture")
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "state"
-            p1, p2, p3 = self._patched_providers()
+            p1, p2 = self._patched_providers()
             from agentstatus.keepalive.core import CycleRunner
-            with p1, p2, p3, \
+            with p1, p2, \
                  patch.object(keepalive_cli.keepalive_observe, "observe", return_value=fixed), \
                  patch.object(CycleRunner, "run", return_value=0), \
                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
@@ -658,17 +524,15 @@ class KeepaliveCliHistoryWiringTests(unittest.TestCase):
         fixed = observe.Snapshot("ok", None, observe.Window(used_percent=88, resets_at=None))
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "state"
-            with patch.object(keepalive_cli, "GrokKeepalive",
-                              side_effect=lambda *a, **kw: GrokKeepalive(*a, **{**kw, "runner": failing_runner})), \
-                 patch.object(keepalive_cli, "ClaudeKeepalive",
+            with patch.object(keepalive_cli, "ClaudeKeepalive",
                               side_effect=lambda *a, **kw: ClaudeKeepalive(*a, **{**kw, "runner": self._fake_runner})), \
                  patch.object(keepalive_cli, "CodexKeepalive",
-                              side_effect=lambda *a, **kw: CodexKeepalive(*a, **{**kw, "runner": self._fake_runner})), \
+                              side_effect=lambda *a, **kw: CodexKeepalive(*a, **{**kw, "runner": failing_runner})), \
                  patch.object(keepalive_cli.keepalive_observe, "observe", return_value=fixed), \
                  redirect_stdout(io.StringIO()):
                 rc = keepalive_cli.main(["--once", "--state-dir", str(state_dir), "--model", "fixture"])
             self.assertEqual(rc, 0)
-            events = history.load_events(history.history_path(state_dir, "grok"))
+            events = history.load_events(history.history_path(state_dir, "codex"))
             self.assertEqual(events[0]["ping_status"], "fail")
             self.assertEqual(events[0]["ping_error"], "402 quota exhausted")
             # Ping failure and provider observation are independent: the
@@ -679,8 +543,8 @@ class KeepaliveCliHistoryWiringTests(unittest.TestCase):
     def test_history_recording_failure_never_crashes_the_ping_callback(self):
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "state"
-            p1, p2, p3 = self._patched_providers()
-            with p1, p2, p3, \
+            p1, p2 = self._patched_providers()
+            with p1, p2, \
                  patch.object(keepalive_cli.keepalive_observe, "observe", side_effect=RuntimeError("boom")), \
                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
                 rc = keepalive_cli.main(["--once", "--state-dir", str(state_dir), "--model", "fixture"])
@@ -724,8 +588,8 @@ class KeepaliveHistoryCliTests(unittest.TestCase):
                              make_event("codex", base + dt.timedelta(minutes=33)), now=base)
         history.record_event(history.history_path(self.state_dir, "claude"),
                              make_event("claude", base + dt.timedelta(minutes=18)), now=base)
-        history.record_event(history.history_path(self.state_dir, "grok"),
-                             make_event("grok", base + dt.timedelta(minutes=30)), now=base)
+        history.record_event(history.history_path(self.state_dir, "claude"),
+                             make_event("claude", base + dt.timedelta(minutes=30)), now=base)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -737,7 +601,7 @@ class KeepaliveHistoryCliTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         lines = [l for l in buf.getvalue().splitlines() if l and not l.startswith(" ")]
         agents_in_order = [l.split()[2] for l in lines[1:]]
-        self.assertEqual(agents_in_order, ["CLAUDE", "GROK", "CODEX"])
+        self.assertEqual(agents_in_order, ["CLAUDE", "CLAUDE", "CODEX"])
 
     def test_history_command_agent_filter(self):
         buf = io.StringIO()
@@ -747,11 +611,10 @@ class KeepaliveHistoryCliTests(unittest.TestCase):
         output = buf.getvalue()
         # Per the display contract, a single-agent view drops the AGENT
         # column entirely (it would be redundant on every row) -- so the
-        # filter is verified by event count and by the other two agents'
-        # names never appearing, not by "CODEX" appearing as a column value.
+        # filter is verified by event count and by the other agent's
+        # name never appearing, not by "CODEX" appearing as a column value.
         self.assertNotIn("AGENT", output)
         self.assertNotIn("CLAUDE", output)
-        self.assertNotIn("GROK", output)
         lines = [l for l in output.splitlines() if l.strip()]
         self.assertEqual(len(lines), 2)  # header + exactly one codex event
 
@@ -780,7 +643,6 @@ class KeepaliveMonitorCliTests(unittest.TestCase):
     def test_monitor_once_renders_existing_history_without_pinging(self):
         with patch.object(keepalive_cli, "ClaudeKeepalive", side_effect=AssertionError), \
              patch.object(keepalive_cli, "CodexKeepalive", side_effect=AssertionError), \
-             patch.object(keepalive_cli, "GrokKeepalive", side_effect=AssertionError), \
              redirect_stdout(io.StringIO()) as out:
             rc = keepalive_cli.main(["monitor", "--state-dir", str(self.state_dir), "--once"])
         self.assertEqual(rc, 0)
@@ -811,7 +673,7 @@ class KeepaliveMonitorCliTests(unittest.TestCase):
         import ast
         import inspect
         import textwrap
-        forbidden = {"ClaudeKeepalive", "CodexKeepalive", "GrokKeepalive", "KeepaliveAgent",
+        forbidden = {"ClaudeKeepalive", "CodexKeepalive", "KeepaliveAgent",
                     "ping", "ping_once", "run"}
         source = textwrap.dedent(inspect.getsource(keepalive_cli.monitor_main))
         tree = ast.parse(source)

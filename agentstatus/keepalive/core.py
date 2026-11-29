@@ -10,8 +10,8 @@ timer:
   from the real clock, so a late-running cycle can never drift the next
   one.
 - Every cycle visits agents in one fixed order, each agent's slot offset by
-  :data:`AGENT_STAGGER_SECONDS` from the cycle boundary (0s, 5s, 10s for a
-  three-agent order) -- readable logs/history, and never more than one
+  :data:`AGENT_STAGGER_SECONDS` from the cycle boundary (0s and 5s for the
+  two-agent order) -- readable logs/history, and never more than one
   provider process started at once.
 - At its own slot, one agent decides ``PING`` or ``SKIP`` purely from its
   own :meth:`KeepaliveAgent.decide` (:data:`ACTIVITY_WINDOW_SECONDS` of its

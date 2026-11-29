@@ -3,6 +3,8 @@
 Every path is overridable through an environment variable so the test-suite
 (and manual debugging) never touches a real home directory.  This mirrors the
 ``CODEX_HOME`` / ``CLAUDE_STATUS_*`` override pattern the sibling tools use.
+Z.ai has no local files; ``AGENT_STATUS_ZAI=0`` switches its row (and its
+network calls) off.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ class Env:
     claude_json: Path
     claude_projects: Path
     omarchy_claude_cache: Path
-    grok_home: Path
+    zai_enabled: bool = True
 
     @classmethod
     def resolve(cls) -> "Env":
@@ -41,5 +43,6 @@ class Env:
                 "AGENT_STATUS_OMARCHY_CACHE",
                 home / ".cache/omarchy/agent-usage/claude-limits.json",
             ),
-            grok_home=env_path("AGENT_STATUS_GROK_HOME", home / ".grok"),
+            zai_enabled=os.environ.get("AGENT_STATUS_ZAI", "").strip().lower()
+            not in ("0", "off", "no", "false"),
         )

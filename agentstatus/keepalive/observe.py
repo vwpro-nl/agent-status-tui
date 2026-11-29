@@ -21,13 +21,9 @@ self-contained and depends on no other subsystem in this project:
   dashboard's Claude adapter reads (the Omarchy usage cache, else
   ``~/.claude.json``'s ``cachedUsageUtilization``). ``~/.claude/.credentials.json``
   is never opened.
-- Grok: the same single bounded weekly billing ``GET`` the dashboard's Grok
-  adapter uses, authorised with the current short-lived bearer token from
-  ``~/.grok/auth.json``. ``refresh_token`` is never read or used; the token
-  is never logged, persisted, or surfaced in any returned text.
 
 Every failure mode (missing CLI, timeout, malformed response, missing
-credential, expired credential, network/HTTP error, missing cache) degrades
+cache) degrades
 to an "unavailable" observation with a short, fixed, non-secret detail
 string -- never an exception, and never a raw exception message that could
 carry response/credential text.
@@ -42,15 +38,10 @@ import os
 import shutil
 import subprocess
 import time
-import urllib.request
 from pathlib import Path
 from typing import Any
 
 APP_SERVER_TIMEOUT_SECONDS = 5.0
-GROK_BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
-GROK_BILLING_TIMEOUT_SECONDS = 4.0
-GROK_BILLING_MAX_BYTES = 1_000_000
-GROK_WEEKLY_PERIOD = "USAGE_PERIOD_TYPE_WEEKLY"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -332,108 +323,8 @@ def observe_claude(claude_home: Path) -> Snapshot:
     return _unavailable("no local Claude usage cache available")
 
 
-# --- Grok -----------------------------------------------------------------
-
-
-def _grok_select_bearer(grok_home: Path, now: float) -> str | None:
-    data = _load_json(grok_home / "auth.json")
-    if not isinstance(data, dict):
-        return None
-    best_rank = None
-    best_key: str | None = None
-    for entry in data.values():
-        if not isinstance(entry, dict):
-            continue
-        key = entry.get("key")
-        if not isinstance(key, str) or not key.strip():
-            continue
-        expires_at = _parse_expires_at(entry.get("expires_at"))
-        if expires_at is not None and expires_at <= now:
-            continue
-        rank = expires_at if expires_at is not None else float("-inf")
-        if best_rank is None or rank > best_rank:
-            best_rank, best_key = rank, key
-    return best_key
-
-
-def _parse_expires_at(value: Any) -> float | None:
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return None
-
-
-def _grok_billing_request(token: str) -> Any:
-    request = urllib.request.Request(
-        GROK_BILLING_URL,
-        headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
-        method="GET",
-    )
-    with urllib.request.urlopen(request, timeout=GROK_BILLING_TIMEOUT_SECONDS) as response:
-        raw = response.read(GROK_BILLING_MAX_BYTES)
-    return json.loads(raw.decode("utf-8", "replace"))
-
-
-def _grok_weekly_window(payload: Any) -> tuple[Window | None, str | None]:
-    """Returns ``(window, reason)``: ``reason`` is only set when ``window``
-    is ``None``, and distinguishes *why* -- e.g. a malformed response vs. a
-    structurally weekly period whose own ``creditUsagePercent`` came back
-    null, which are different, independently useful diagnostic facts (the
-    period/reset metadata can be fine even when the percent itself is not
-    currently being reported).
-
-    Percentage and reset are independent facts, exactly like ``Window``
-    itself already models (``None`` fields mean "not known", never zero) --
-    a confirmed live case: a weekly response can carry a valid ``end`` while
-    ``creditUsagePercent`` is missing/null. That must never be read as
-    ``0%`` (the official Grok TUI's client-side fallback, not a proven
-    server value); it stays ``used_percent=None`` while a genuinely
-    reported reset is still used. Only when neither survives is there
-    nothing left to report.
-    """
-    if not isinstance(payload, dict):
-        return None, "malformed"
-    config = payload.get("config")
-    if not isinstance(config, dict):
-        return None, "malformed"
-    period = config.get("currentPeriod")
-    if not isinstance(period, dict) or period.get("type") != GROK_WEEKLY_PERIOD:
-        return None, "not weekly"
-    used = _whole_percent(config.get("creditUsagePercent"))
-    end = period.get("end")
-    resets_at = end if isinstance(end, str) else None
-    if used is None and resets_at is None:
-        return None, "weekly period present but creditUsagePercent and reset both unusable/null"
-    return Window(used_percent=used, resets_at=resets_at), None
-
-
-def observe_grok(grok_home: Path) -> Snapshot:
-    """One bounded weekly billing GET, current bearer token only.
-
-    Never reads/uses ``refresh_token``; never writes ``auth.json``; the
-    token and any response body are never included in the returned detail
-    text (fixed strings only). Grok has no native 5h source, so
-    ``five_hour`` is always ``None`` here -- never fabricated.
-    """
-    token = _grok_select_bearer(grok_home, time.time())
-    if token is None:
-        return _unavailable("grok credential unavailable or expired")
-    try:
-        payload = _grok_billing_request(token)
-    except Exception:
-        return _unavailable("grok billing request failed")
-    finally:
-        token = None
-    weekly, reason = _grok_weekly_window(payload)
-    if weekly is None:
-        return _unavailable(f"grok billing response unusable: {reason}")
-    return Snapshot("ok", None, weekly)
-
-
 def observe(agent_key: str, *, codex_home: Path | None = None, codex_command: list[str] | None = None,
-           claude_home: Path | None = None, grok_home: Path | None = None) -> Snapshot:
+           claude_home: Path | None = None) -> Snapshot:
     """Dispatch by agent key. Any unexpected error still degrades safely --
     a broken observation must never propagate into the keepalive scheduler.
     """
@@ -441,9 +332,6 @@ def observe(agent_key: str, *, codex_home: Path | None = None, codex_command: li
         if agent_key == "codex":
             assert codex_home is not None
             return observe_codex(codex_home, codex_command=codex_command)
-        if agent_key == "grok":
-            assert grok_home is not None
-            return observe_grok(grok_home)
         if agent_key == "claude":
             assert claude_home is not None
             return observe_claude(claude_home)

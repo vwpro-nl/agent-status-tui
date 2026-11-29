@@ -41,7 +41,7 @@ class AccountCacheTest(unittest.TestCase):
             claude_json=root / "claude.json",
             claude_projects=root / "claude" / "projects",
             omarchy_claude_cache=self.cache_dir / "claude-limits.json",
-            grok_home=root / "grok",
+            zai_enabled=False,
         )
 
     def tearDown(self):

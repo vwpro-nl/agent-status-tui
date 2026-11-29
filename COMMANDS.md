@@ -21,10 +21,20 @@ Use a different provider refresh interval, for example 30 seconds:
 
     ./agent-status-tui --interval 30
 
+(Z.ai throttles itself to at most one fetch per 5 minutes regardless.)
+
+Without the Z.ai row (and without any Z.ai network call):
+
+    AGENT_STATUS_ZAI=0 ./agent-status-tui --once
+
+Check that the Z.ai key is present in the keyring without printing it:
+
+    secret-tool lookup service z-ai key api >/dev/null && echo present
+
 ## Keepalive
 
 Production cadence: fixed wall-clock cycles at every `:00` and `:30`, fixed
-agent order (claude, codex, grok), each agent's slot a minimum of 5 seconds
+agent order (claude, codex), each agent's slot a minimum of 5 seconds
 after the previous one (a floor, not an exact guarantee — a slot that
 genuinely takes longer, e.g. a real ping, pushes the next one later too).
 At its own slot each agent independently checks its own real activity; if
@@ -45,7 +55,7 @@ scheduled slot would have skipped it right now:
 Run exactly one *normal*, activity-aware production cycle right now (this
 moment as the cycle's own boundary, not the next `:00`/`:30`) and exit — a
 manual production diagnostic that goes through the real
-`CycleRunner.run_cycle()`, the real fixed order and 0/5/10s stagger, the
+`CycleRunner.run_cycle()`, the real fixed order and 0/5s stagger, the
 real PING/SKIP decision per agent, and the real history/observation
 callback, so every slot lands in the same history a real scheduled cycle
 would produce. Never alters the normal `:00`/`:30` schedule:
@@ -84,7 +94,7 @@ PING or SKIP alike), all agents interleaved chronologically. Columns:
 One agent only (drops the AGENT column: `TIME ACTION LAST ACTIVITY PING 5H
 RESET WEEK RESET`):
 
-    ./agent-status-tui keepalive history --agent grok
+    ./agent-status-tui keepalive history --agent claude
 
 The same view, live-refreshing (read-only: never pings, never constructs a
 provider, never writes a history file):

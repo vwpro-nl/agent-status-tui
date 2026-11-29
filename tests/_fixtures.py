@@ -39,7 +39,7 @@ def make_env(root: Path) -> Env:
         claude_json=root / "claude.json",
         claude_projects=root / "claude" / "projects",
         omarchy_claude_cache=root / "omarchy" / "claude-limits.json",
-        grok_home=root / "grok",
+        zai_enabled=False,  # no keyring or network access in tests
     )
 
 
@@ -128,62 +128,3 @@ def claude_activity(env: Env, *, transcript_ts=None, history_ts=None):
             json.dumps({"display": "hi", "timestamp": int(history_ts * 1000),
                         "project": "/x"}) + "\n",
         )
-
-
-# --- grok --------------------------------------------------------------
-
-
-def grok_session(env: Env, *, last_active_at=None, updated_at=None, opened_at=None,
-                 file_mtime=None):
-    """Build a Grok session dir.  ``file_mtime`` controls the on-disk mtimes
-    independently of ``last_active_at`` so tests can prove that summary.json's
-    field -- not the file mtime -- is the preferred activity signal."""
-    sdir = env.grok_home / "sessions" / "%2Fhome%2Fx" / "01a0-session"
-    stamp = file_mtime if file_mtime is not None else (last_active_at or updated_at)
-    if last_active_at is not None or updated_at is not None:
-        data = {}
-        if last_active_at is not None:
-            data["last_active_at"] = iso(last_active_at)
-        if updated_at is not None:
-            data["updated_at"] = iso(updated_at)
-        _write(sdir / "summary.json", json.dumps(data), mtime=stamp)
-    else:
-        _write(sdir / "events.jsonl", json.dumps({"ts": iso(0)}) + "\n", mtime=stamp)
-    if opened_at is not None:
-        _write(
-            env.grok_home / "active_sessions.json",
-            json.dumps([{"session_id": "x", "opened_at": iso(opened_at)}]),
-            mtime=stamp,
-        )
-
-
-def grok_auth(env: Env, *, entries=None, key="grok-bearer-token-value",
-              expires_at=None, raw=None):
-    """Write ~/.grok/auth.json.  ``raw`` writes verbatim text (for malformed
-    JSON).  Otherwise ``entries`` (list of dicts) or a single entry built from
-    ``key`` / ``expires_at`` is written under an auth.x.ai-style top key."""
-    path = env.grok_home / "auth.json"
-    if raw is not None:
-        return _write(path, raw)
-    if entries is None:
-        entry = {"key": key, "refresh_token": "REFRESH-TOKEN-MUST-NOT-BE-USED",
-                 "auth_mode": "oidc"}
-        if expires_at is not None:
-            entry["expires_at"] = iso(expires_at)
-        entries = [entry]
-    doc = {
-        f"https://auth.x.ai::{i}": entry for i, entry in enumerate(entries)
-    }
-    return _write(path, json.dumps(doc))
-
-
-WEEKLY_BILLING = {
-    "config": {
-        "creditUsagePercent": 3.0,
-        "currentPeriod": {
-            "type": "USAGE_PERIOD_TYPE_WEEKLY",
-            "start": "2026-09-05T16:26:02.206145+00:00",
-            "end": "2026-09-12T16:26:02.206145+00:00",
-        },
-    }
-}

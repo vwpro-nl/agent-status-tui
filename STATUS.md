@@ -1,6 +1,6 @@
 # Projectstatus — agent-status-tui
 
-Laatst bijgewerkt: 2026-09-20 (05:35 lokaal).
+Laatst bijgewerkt: 2026-11-29 (13:45 lokaal).
 
 ## Doel
 
@@ -10,7 +10,7 @@ coding agents. Het bevat twee onderdelen die verschillende vragen beantwoorden:
 - `./agent-status-tui` — het bestaande AGENT STATUS-dashboard: hoe staan de
   agents er **nu** voor (5h/week-quota, reset, freshness).
 - `./agent-status-tui keepalive` (+ `history`/`monitor`) — de standalone
-  keepalive: houdt de drie agent-sessies actief met een activity-aware,
+  keepalive: houdt de Claude- en Codex-sessies actief met een activity-aware,
   klokgebonden schema, en legt van iedere cyclusslot chronologisch vast of
   er gepingd of geskipt is, en wat de provider daarna native rapporteert
   voor 5h/week-quota en reset.
@@ -33,7 +33,40 @@ Gebruik bij een nieuwe werksessie deze volgorde:
 5. huidige code, tests en git-history — technische authority wanneer
    documentatie achterloopt.
 
-## Huidige repository-status
+## Z.ai vervangt Grok (2026-11-29)
+
+Grok wordt niet meer gebruikt en is volledig uit het project verwijderd:
+dashboard-adapter (`agentstatus/adapters/grok.py`), `agentstatus/grok_billing.py`,
+`Env.grok_home`/`AGENT_STATUS_GROK_HOME`, de keepalive-onderdelen
+(`GrokKeepalive`, Grok-observatie in `observe.py`, `--grok-command`/
+`--grok-home`, de Grok-placeholders in de systemd-template/`install.sh`), de
+`n/a`/`5h00m`-placeholder (`UNSUPPORTED_WINDOWS`) in de renderer, en alle
+Grok-tests/fixtures. Bestaande Grok-historiebestanden in de keepalive-state
+en `~/.grok` zelf zijn niet aangeraakt.
+
+Nieuw: `agentstatus/adapters/zai.py` (GLM Coding Plan, Lite). Leest de
+ongedocumenteerde monitoring-endpoints die Z.ai's eigen usage-plugin
+gebruikt: `quota/limit` (5h- en weekvenster met percentage en reset, plus
+maandelijks MCP-quotum indien aanwezig) en `model-usage` (requests/tokens
+vandaag en deze maand, als muted notitieregel onder de rij). Sleutel uit de
+GNOME-keyring (`secret-tool lookup service z-ai key api`), alleen op het
+moment van de request en alleen in de `Authorization`-header; nooit gelogd,
+gecachet of in fouttekst. Maximaal één fetch per 5 minuten, 10 minuten
+back-off na HTTP 429, laatste goede waarden blijven zichtbaar (oranje
+leeftijd = stale) met de fout op de notitieregel. Geen Z.ai-keepalive: Z.ai
+wordt nooit gepingd, keepalive doet geen Z.ai-calls.
+
+Live bevindingen (2026-11-29): de Lite-respons gebruikt `CREDIT_LIMIT` (niet
+`TOKENS_LIMIT`) als venstertype — beide worden gelezen; `unit` 3/`number` 5
+= 5h, `unit` 6/`number` 1 = week; er was geen MCP-entry. `model-usage`
+accepteert een bereik van minstens 31,5 dag (een kalendermaand past), circa
+twee maanden wordt geweigerd ("Parameter validation failed"). Geen
+saldo/kosten-endpoint.
+
+Keepalive bezoekt nu `claude`, `codex` (0s/5s). De geïnstalleerde
+systemd-unit is bijgewerkt (zonder `--grok-command`).
+
+## Huidige repository-status (historisch, 2026-09)
 
 Working tree bevat (nog niet gecommit — commit/push is voor deze taken niet
 geautoriseerd):
@@ -88,11 +121,10 @@ ping/activiteit per agent, drie onafhankelijke achtergrondthreads) is
   restart"-uitzondering: elk slot is een op zichzelf staande, klokgebonden
   beslissing, dus wachten kost nooit meer dan 30 minuten en is nooit
   schadelijk.
-- Vaste agentvolgorde: `claude`, `codex`, `grok` (ongewijzigd t.o.v. de
-  bestaande `AGENTS`-tuple). Iedere cyclus bezoekt ze in exact deze
-  volgorde, met een vaste stagger van 5 seconden per agent
-  (`AGENT_STAGGER_SECONDS = 5`): claude op `HH:00:00`/`HH:30:00`, codex 5s
-  later, grok 10s later. Sequentieel, single-threaded binnen de cyclus (geen
+- Vaste agentvolgorde: `claude`, `codex` (sinds 2026-11-29 zonder Grok).
+  Iedere cyclus bezoekt ze in exact deze volgorde, met een vaste stagger
+  van 5 seconden per agent (`AGENT_STAGGER_SECONDS = 5`): claude op
+  `HH:00:00`/`HH:30:00`, codex 5s later. Sequentieel, single-threaded binnen de cyclus (geen
   gelijktijdige providerprocessen), maar één agentfout (ping-fail of een
   onverwachte exceptie) blokkeert nooit de volgende agent in dezelfde
   cyclus, en beïnvloedt nooit de eerstvolgende cyclusgrens (die wordt sowieso
@@ -136,9 +168,7 @@ Elke cyclus levert per agent één history-event op, ongeacht `PING` of
 `agentstatus/keepalive/observe.py` is niet aangepast door deze taak: nog
 steeds zelfstandig (geen import van `agentstatus.env`/`adapters`), en wordt
 nu bij **ieder** slot aangeroepen (ook bij SKIP) — nooit een extra
-modelturn. Grok's `creditUsagePercent: null`-bevinding (zie hieronder) blijft
-staan; er is geen aanwijzing gevonden die Grok-gedrag rechtvaardigt aan te
-passen.
+modelturn.
 
 ### Weergave
 
@@ -159,13 +189,13 @@ providerobservatie waar beschikbaar.
 ### CLI
 
 ```
-./agent-status-tui keepalive history [--agent claude|codex|grok] [--state-dir ...]
+./agent-status-tui keepalive history [--agent claude|codex] [--state-dir ...]
 ./agent-status-tui keepalive monitor [--agent ...] [--once] [--refresh-interval N] [--limit N] [--state-dir ...]
 ./agent-status-tui keepalive --cycle-now
 ```
 
 `monitor` blijft structureel read-only (AST-getest: verwijst nergens naar
-`ClaudeKeepalive`/`CodexKeepalive`/`GrokKeepalive`/`KeepaliveAgent`, en
+`ClaudeKeepalive`/`CodexKeepalive`/`KeepaliveAgent`, en
 importeert nooit `agentstatus.keepalive.providers`).
 
 ### `--cycle-now` (nieuw)
@@ -174,7 +204,7 @@ Handmatige productiediagnose: exact één normale, activity-aware cyclus,
 via `CycleRunner.run_cycle()` — dezelfde route als de echte `:00`/`:30`-
 planning, geen tweede schedulerimplementatie. Boundary = het moment waarop
 `--cycle-now` gestart wordt (niet de eerstvolgende `:00`/`:30`). Vaste
-agentvolgorde en de bestaande 0/5/10s-stagger blijven exact behouden —
+agentvolgorde en de bestaande 0/5s-stagger blijven exact behouden —
 zelfs wanneer een agent SKIP't (het slot zelf wordt nog steeds op tijd
 bezocht) en zelfs wanneer een eerdere agent faalt (elke agentfout wordt
 per-slot opgevangen, de volgende agent wordt nog steeds op zijn eigen
@@ -200,101 +230,18 @@ het scheduling-pad er nog naar verwijst). Zie de eerdere revisie van dit
 document (git-geschiedenis van `STATUS.md` zelf, indien gewenst) voor de
 oorspronkelijke motivatie (`6 * 3001 = 18006s`, 6 keepalive-calls per 5 uur).
 
-### Live validatie (2026-09-20, ~03:24–03:25 lokaal)
+### Live validatie (2026-09-20, historisch)
 
-Een reële, activity-aware `run_slot()`-aanroep (niet de geforceerde
-`--once`) tegen de echte Claude/Codex/Grok-providers, tegen een geïsoleerde
-scratch `--state-dir`:
-
-- **Alle drie agents: `SKIP`.** Elk had reële, recente activiteit (Claude
-  ~15 min geleden binnen deze sessie; Codex/Grok ~16 min geleden vanuit de
-  vorige taak se live-test) — precies zoals verwacht, zonder dat er ook maar
-  één providerproces/modelturn is gestart. Dit bevestigt de kernclaim van
-  deze taak (minimaliseer tokenverbruik) rechtstreeks, tegen nul kosten.
-- Providerobservatie werkte voor alle drie ondanks SKIP: CODEX 1%/2h08m 5h,
-  14%/6d07h week; CLAUDE 21%/2h45m 5h, 50%/1d21h week; GROK opnieuw
-  `creditUsagePercent: null` (derde onafhankelijke bevestiging sinds de
-  vorige taak — zie hieronder).
-- `keepalive history`, `keepalive history --agent codex` en `keepalive
-  monitor --once` tegen deze data renderen zoals bedoeld (AGENT-kolom
-  correct aanwezig/afwezig, ACTION=SKIP, PING=--, reële LAST ACTIVITY).
-- `./agent-status-tui doctor` toont `[OK] cycle: every :00/:30, 5s stagger
-  per agent`.
-
-**Bijgewerkt na herstart:** de live systemd-service is buiten deze sessie om
-herstart en draait sindsdien de nieuwe code (bevestigd via `systemctl`/
-`journalctl`: actief sinds 04:56:42, startregel `cycle=:00/:30, stagger=5s`).
-Zie "Live productievalidatie (bevestigd)" hieronder voor de daadwerkelijke,
-over meerdere reële cycli waargenomen data.
-
-## Live productievalidatie (bevestigd, 2026-09-20 ~05:05)
-
-De live `agent-status-keepalive.service` (systemd --user, herstart door de
-gebruiker buiten deze sessie om) heeft inmiddels meerdere echte `:00`/`:30`-
-cycli gedraaid op de nieuwe code. Onafhankelijk geverifieerd via
-`journalctl`/`keepalive history` tegen de echte state-root
-(`~/.local/state/agent-status-tui/keepalive`):
-
-- Cycli om 04:00, 04:30 en 05:00 zijn alle drie zichtbaar in de
-  geschiedenis, met de vaste volgorde CLAUDE→CODEX→GROK.
-- Stagger is een ondergrens, geen exacte garantie: bij de 05:00-cyclus
-  precies `05:00:00 / 05:00:05 / 05:00:10` (0/5/10s, want alle drie
-  agents SKIP'ten — snel pad), maar bij de 04:30-cyclus `04:30:00 /
-  04:30:05 / 04:30:13` (CODEX pingte echt, wat de daaropvolgende
-  GROK-slot enkele seconden later dan +10s liet starten). Dit is
-  verwacht/correct gedrag van een sequentiële scheduler, nu expliciet
-  gedocumenteerd in `README.md`/`COMMANDS.md` en vastgelegd in een nieuwe
-  test (`test_stagger_is_a_floor_a_slow_slot_pushes_later_slots_but_never_earlier`).
-- CODEX's SKIP-beslissing om 05:00:05 is met de hand nagerekend: laatste
-  activiteit 04:30:12, dus ~1793s vóór het slot — binnen het inclusieve
-  1800s-activiteitsvenster, dus terecht SKIP.
-- Providerobservatie werkte ook bij SKIP-sloten: de GROK-rij om 05:00:10
-  toonde `WEEK 1%` / `RESET 6d13h` ondanks `ACTION=SKIP`. Eerdere cycli
-  (04:00, 04:30) toonden voor GROK juist `WEEK --` met de bekende
-  `creditUsagePercent unusable/null`-reden — **in dezelfde real-world
-  historie dus beide gevallen bevestigd**, wat de Grok-fix hieronder extra
-  onderbouwt.
-- `./agent-status-tui doctor` toont alle Keepalive-checks `[OK]`,
-  inclusief `history: N event(s)` per agent (niet langer `no history yet`).
-- Het bestaande `./agent-status-tui`-dashboard toont gelijktijdig
-  consistente data met de keepalive-geschiedenis (GROK 5h=n/a, week=1%,
-  reset=6d13h, data=LIVE).
-
-Dit bevestigt het volledige productiepad end-to-end: systemd → natuurlijke
-cyclusgrens → stagger → activity-beslissing → providerobservatie →
-persistentie → history/rendering.
-
-## Grok: `creditUsagePercent: null` — opgelost (2026-09-20, ~04:50–05:15)
-
-De herhaaldelijk geobserveerde live situatie (drie keer in eerdere taken:
-`currentPeriod.type` correct `USAGE_PERIOD_TYPE_WEEKLY` met geldige
-start/eind, maar `config.creditUsagePercent: null` in de billing-response
-zelf) bleek uiteindelijk **wel een concrete verbeterpunt in dit project**,
-niet enkel een server-eigenaardigheid om passief te blijven observeren: de
-oude `_map_weekly()` (dashboard-adapter, `agentstatus/adapters/grok.py`) en
-`_grok_weekly_window()` (keepalive-observer,
-`agentstatus/keepalive/observe.py`) gooiden bij een ontbrekend/`null`
-percentage het **hele** window weg — inclusief een overigens perfect
-bruikbare reset. De officiële Grok-CLI/TUI rendert een ontbrekend
-percentage als `0%` (een client-side fallback, geen bewezen serverwaarde);
-dit project mag dat expliciet niet overnemen.
-
-**Fix**: percentage en reset zijn nu onafhankelijke velden, precies zoals
-`Window` dat al modelleert (`None` = onbekend, nooit nul). Een geldig
-weekly `currentPeriod` met een bruikbare `end` maar ontbrekend/`null`/
-onbruikbaar `creditUsagePercent` levert nu een `Window(used_percent=None,
-resets_at=<echte reset>)` op — percentage toont `--`, reset toont de echte
-countdown. Alleen wanneer *beide* onbruikbaar zijn, wordt er (zoals
-voorheen) helemaal geen window gerapporteerd. Geen renderer-wijzigingen
-nodig: `time_budget()`/`bar()`/keepalive's `render.py` ondersteunden een
-`used_percent=None` met geldige `resets_at` al correct. Geen extra
-HTTP-request, geen credential-wijziging.
-
-Dashboard en keepalive-observer delen nu dezelfde, expliciet
-gedocumenteerde semantiek (zie `README.md`). Live gecontroleerd: het
-percentage is momenteel weer gewoon aanwezig (1%) — het `null`-gedrag is
-dus kennelijk intermitterend server-side, wat de fix nog relevanter maakt
-voor de momenten dat het wél optreedt.
+Een reële, activity-aware `run_slot()`-aanroep en daarna meerdere echte
+`:00`/`:30`-cycli van de live systemd-service bevestigden destijds het
+volledige productiepad end-to-end: systemd → natuurlijke cyclusgrens →
+stagger → activity-beslissing (SKIP bij recente activiteit, nul kosten) →
+providerobservatie (ook bij SKIP) → persistentie → history/rendering.
+De stagger bleek een ondergrens, geen exacte garantie: een echte ping
+schuift de volgende slot op (vastgelegd in
+`test_stagger_is_a_floor_a_slow_slot_pushes_later_slots_but_never_earlier`).
+Die validatie omvatte destijds ook een derde provider die sinds 2026-11-29
+verwijderd is.
 
 ## Doctor
 
@@ -320,14 +267,12 @@ verwijderd. Zie `docs/calibrator-research.md`.
 python3 -m unittest discover -s tests
 ```
 
-370 tests, groen (366 ná de vorige taak + 3 Grok percentage/reset-
-onafhankelijkheidstests over `tests/test_adapters_grok.py` en
-`tests/test_keepalive_history.py` — enkele bestaande Grok-tests die de
-oude, inmiddels foutieve "geen percentage => geen window"-aanname
-bewaakten zijn aangepast naar de correcte, onafhankelijke semantiek zonder
-de kernwaarborg te verzwakken: een ontbrekend percentage wordt nog steeds
-nooit `0%` — plus 1 nieuwe test uit de final review voor de
-`_do_ping()`-timingfix).
+370 tests, groen (2026-11-29, na vervanging van Grok door Z.ai; de
+Grok-tests zijn vervangen door `tests/test_adapters_zai.py`: parsing van
+quota/limit (5h + week + MCP, percentage-only, `CREDIT_LIMIT`), model-usage
+vandaag/maand (incl. geweigerd maandbereik), throttling, 429-back-off,
+`success:false`, onbereikbaar, ontbrekende key, en dat de key nergens in
+output, exceptions of logrecords verschijnt).
 
 ## Projectregels
 
@@ -354,7 +299,7 @@ van dit werk. Twee echte, niet-triviale bevindingen zijn gecorrigeerd
 - **Verouderde documentatie/comments** die nog verwezen naar de oude
   `KeepaliveAgent._floor()`/`_wait()`/`.ping()`-methoden en
   `INTERVAL_SECONDS` uit het vóór-klokgebonden model (`observe.py`,
-  `doctor.py`, `grok_billing.py`, een testcomment) — feitelijk onjuist na
+  `doctor.py`, een testcomment) — feitelijk onjuist na
   de scheduler-herschrijving. Gecorrigeerd naar de huidige architectuur;
   geen gedragswijziging.
 - README.md/COMMANDS.md preciseerden de stagger als "5 seconden" zonder te
@@ -371,8 +316,9 @@ FINAL REPORT (buiten dit document) voor het volledige overzicht.
   periode (dagen) blijft de moeite waard om te blijven observeren —
   meerdere reële cycli zijn nu bevestigd correct (zie hierboven), maar dit
   is geen vervanging voor voortgezette normale operationele observatie.
-- Grok's `creditUsagePercent: null`-situatie is **opgelost en live
-  bevestigd** (zie hierboven) — geen open punt meer.
+- Z.ai-endpoints zijn ongedocumenteerd: bij een gewijzigde respons
+  (ander venstertype, ander envelop-formaat) toont de rij `--`/een fout;
+  dan `agentstatus/adapters/zai.py` bijwerken.
 
 ## NEXT STEP
 

@@ -4,6 +4,11 @@ The calibrator subsystem has been removed from the active product. This
 document is a compact, permanent record of what it was for, what it found,
 and where to recover it. It is not a second copy of the implementation.
 
+Grok, one of the providers investigated here, has since been removed from
+the project entirely (the dashboard shows Z.ai instead; keepalive covers
+Claude and Codex only). The Grok mentions below describe the archived code
+and the archive tag's file list, not current behaviour.
+
 ## Original goal
 
 Starting at commit `c1a7a82` (18 September 2026), the calibrator set out to
@@ -105,9 +110,6 @@ keepalive to another subsystem:
 - Codex's passive `account/rateLimits/read` JSON-RPC read over
   `codex app-server --stdio` (bounded timeout, no model turn started) —
   reused as a single post-ping snapshot instead of a before/after pair.
-- Grok's single bounded weekly billing `GET` with the current short-lived
-  bearer token, and the exact same credential rules (read `auth.json` only,
-  never `refresh_token`, never log/persist/surface a credential value).
 - The "distinguish unreliable/unknown from zero" discipline: a missing or
   unfetchable provider-native window is always represented as unavailable
   (`--`), never fabricated as `0%`.

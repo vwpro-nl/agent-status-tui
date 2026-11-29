@@ -130,7 +130,7 @@ class ExecutableCoherenceTests(unittest.TestCase):
         self.assertEqual(status, "warn")
 
     FULL_ARGS = ('keepalive --service --claude-command "claude" '
-                '--codex-command "codex" --grok-command "grok"')
+                '--codex-command "codex"')
 
     def test_execstart_pointing_at_this_checkouts_entrypoint_is_ok(self):
         entrypoint = doctor.repo_root() / "agent-status-tui"
@@ -178,11 +178,11 @@ class ExecutableCoherenceTests(unittest.TestCase):
             unit = Path(tmp) / "agent-status-keepalive.service"
             unit.write_text(
                 f'ExecStart="{entrypoint}" keepalive --service '
-                f'--claude-command "claude" --codex-command "codex"\n'
+                f'--claude-command "claude"\n'
             )
             _name, status, detail = doctor.check_executable_coherence(unit)
         self.assertEqual(status, "warn")
-        self.assertIn("--grok-command", detail)
+        self.assertIn("--codex-command", detail)
 
     def test_execstart_with_lookalike_command_and_flag_is_rejected(self):
         # Regression: substring matching let "keepalive" match inside
@@ -204,7 +204,7 @@ class ExecutableCoherenceTests(unittest.TestCase):
             unit = Path(tmp) / "agent-status-keepalive.service"
             unit.write_text(
                 f'ExecStart="{entrypoint}" keepalive --service '
-                f'--claude-command-extra "x" --codex-command "codex" --grok-command "grok"\n'
+                f'--claude-command-extra "x" --codex-command "codex"\n'
             )
             _name, status, detail = doctor.check_executable_coherence(unit)
         self.assertEqual(status, "warn")
@@ -258,7 +258,7 @@ class ConfigurationChecksTests(unittest.TestCase):
             self.assertIn(agent.upper(), detail)
 
     def test_providers_mismatch_would_be_reported_as_a_failure(self):
-        with patch.object(doctor, "KEEPALIVE_AGENTS", ("claude", "codex")):
+        with patch.object(doctor, "KEEPALIVE_AGENTS", ("claude",)):
             _name, status, detail = doctor.check_providers_present()
         self.assertIs(status, False)
 
@@ -279,13 +279,13 @@ class ProviderStateChecksTests(unittest.TestCase):
     def test_valid_state_is_ok_regardless_of_last_ping_outcome(self):
         # A failed last ping (e.g. provider quota exhausted) is a provider
         # availability fact, never a Doctor installation finding.
-        save_state(self.root / "grok.json", {
-            "schema": STATE_SCHEMA, "agent": "grok",
+        save_state(self.root / "codex.json", {
+            "schema": STATE_SCHEMA, "agent": "codex",
             "last_ping_finished_at": "2026-09-19T03:14:03Z",
             "last_status": "fail", "last_error": "402 quota exhausted",
             "updated_at": "2026-09-19T03:14:03Z",
         })
-        _name, status, detail = doctor.check_provider_state("grok", self.root)
+        _name, status, detail = doctor.check_provider_state("codex", self.root)
         self.assertIs(status, True)
         self.assertIn("last_status=fail", detail)
 
@@ -391,16 +391,16 @@ class ProviderStateChecksTests(unittest.TestCase):
         _name, status, _detail = doctor.check_provider_state("codex", self.root)
         self.assertIs(status, True)
 
-    def test_grok_402_with_a_valid_aware_timestamp_is_still_ok(self):
+    def test_provider_402_with_a_valid_aware_timestamp_is_still_ok(self):
         # Confirms the timezone fix does not turn a normal provider
         # failure into a Doctor infrastructure fault.
-        save_state(self.root / "grok.json", {
-            "schema": STATE_SCHEMA, "agent": "grok",
+        save_state(self.root / "claude.json", {
+            "schema": STATE_SCHEMA, "agent": "claude",
             "last_ping_finished_at": "2026-09-19T03:14:03.605197Z",
             "last_status": "fail", "last_error": "402 quota exhausted",
             "updated_at": "2026-09-19T03:14:03.605197Z",
         })
-        _name, status, _detail = doctor.check_provider_state("grok", self.root)
+        _name, status, _detail = doctor.check_provider_state("claude", self.root)
         self.assertIs(status, True)
 
 
@@ -568,7 +568,7 @@ class DoctorCliTests(unittest.TestCase):
         import inspect
         source = inspect.getsource(doctor)
         # The only subprocess surface doctor has at all is the read-only
-        # systemctl wrapper -- there is no direct call to claude/codex/grok.
+        # systemctl wrapper -- there is no direct call to claude/codex.
         self.assertNotIn("claude_command", source)
         self.assertNotIn(".probe(", source)
         self.assertNotIn("Popen", source)

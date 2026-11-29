@@ -1,8 +1,9 @@
 """Detection + refresh orchestration.
 
 Deliberately simple: adapters are polled sequentially.  The Codex adapter
-already bounds its own subprocess, and the Claude/Grok adapters are fast local
-reads, so there is no worker pool, no backoff state machine.  The only
+already bounds its own subprocess, the Claude adapter is a fast local read,
+and the Z.ai adapter bounds and throttles its own HTTP calls (its back-off
+lives in that adapter), so there is no worker pool here.  The only
 robustness requirement -- one failing provider must not blank the table -- is
 met by catching per-adapter exceptions and reusing that provider's previous
 row.

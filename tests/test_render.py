@@ -8,11 +8,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from agentstatus.model import (
-    BAR_EMPTY_BG,
     BOLD,
     CYAN,
-    GREEN,
     MUTED,
+    ORANGE,
     RESET,
     AgentStatus,
     Window,
@@ -24,8 +23,6 @@ from agentstatus.render import (
     _clock,
     _allocated_geometry,
     _footer,
-    _is_unsupported,
-    _window_block,
     render,
     render_frame,
     visible_len,
@@ -49,7 +46,7 @@ def sample_agents():
                     Window(63.0, NOW + 18 * 60, 300),
                     Window(62.0, NOW + 52 * 3600, 10080),
                     "cache", 660.0, NOW - 200, "ok"),
-        AgentStatus("grok", "GROK", None, None, "activity", 22.0, NOW - 22, "no-capacity-data"),
+        AgentStatus("zai", "Z.AI", None, None, "cache", 22.0, None, "no-capacity-data"),
     ]
 
 
@@ -85,7 +82,7 @@ class NormalWidthStructureTests(unittest.TestCase):
     def test_one_row_per_agent_in_order(self):
         self.assertTrue(self.lines[2].startswith("CODEX "))
         self.assertTrue(self.lines[3].startswith("CLAUDE "))
-        self.assertTrue(self.lines[4].startswith("GROK "))
+        self.assertTrue(self.lines[4].startswith("Z.AI "))
 
     def test_5h_and_week_headers_are_centred_over_their_meter_columns(self):
         header = self.lines[1]
@@ -148,7 +145,7 @@ class NormalWidthStructureTests(unittest.TestCase):
         self.assertTrue(self.lines[3].rstrip().endswith("11m"))    # 660s -> 11m
         self.assertTrue(self.lines[4].rstrip().endswith("22s"))
 
-    def test_missing_grok_windows_render_as_double_dash_not_zero(self):
+    def test_missing_windows_render_as_double_dash_not_zero(self):
         row = self.lines[4]
         self.assertIn("--", row)
         self.assertNotIn("0%", row)
@@ -158,7 +155,7 @@ class NormalWidthStructureTests(unittest.TestCase):
         for row in (self.lines[2], self.lines[3]):
             # two bars per row, each must carry a marker
             self.assertEqual(row.count("│"), 2)
-        self.assertEqual(self.lines[4].count("│"), 0)   # grok has no bars
+        self.assertEqual(self.lines[4].count("│"), 0)   # no windows, no bars
 
     def test_no_emoji_only_box_drawing_and_ascii(self):
         allowed_non_ascii = set("█░│·…")
@@ -376,60 +373,9 @@ class MarkerVisibilityInRenderTests(unittest.TestCase):
         self.assertLess(five_meter.index("│"), centred - 1)      # marker left of label
         self.assertEqual(five_meter[centred:centred + 3], "63%")  # label back at centre
 
-    def test_marker_absent_for_grok_na_placeholder(self):
-        text = plain(render(sample_agents(), NOW, 60, NOW + 28, 80))
-        grok = next(l for l in text.split("\n") if l.startswith("GROK"))
-        self.assertNotIn("│", grok)
 
-
-class GrokUnsupportedFiveHourTests(unittest.TestCase):
-    """The Grok 5h window is *known* to have no quota source. It renders an
-    aligned `n/a` / green `5h00m` placeholder -- distinct from the `--` used
-    for data that is merely unavailable."""
-
-    def _grok_line(self, width=80):
-        out = render(sample_agents(), NOW, 60, NOW + 28, width)
-        raw = next(l for l in out.split("\n") if "GROK" in l)
-        return raw, plain(raw)
-
-    def test_only_grok_five_hour_is_flagged_unsupported(self):
-        self.assertTrue(_is_unsupported("grok", "five_hour"))
-        self.assertFalse(_is_unsupported("grok", "weekly"))
-        self.assertFalse(_is_unsupported("codex", "five_hour"))
-        self.assertFalse(_is_unsupported("claude", "five_hour"))
-
-    def test_grok_five_hour_block_is_dark_meter_with_centred_na_and_green_reset(self):
-        block = _window_block(None, NOW, 14, 6, 2, unsupported=True)
-        self.assertEqual(plain(block), "n/a".center(14) + "  " + "5h00m".ljust(6))
-        self.assertIn(BAR_EMPTY_BG, block)          # normal dark meter background
-        self.assertNotIn("48;5;114", block)         # no capacity fill colour
-        self.assertNotIn("48;5;221", block)
-        self.assertNotIn("│", block)                # no fabricated elapsed marker
-        self.assertIn(GREEN + "5h00m", block)       # green / healthy reset colour
-
-    def test_grok_row_shows_na_and_padded_5h00m_in_a_full_render(self):
-        raw, text = self._grok_line(80)
-        _agent_w, first_w, _second_w, _reset_w, _gap, _block_gap = table_geometry()
-        five_meter = text[11:11 + first_w]
-        self.assertEqual(five_meter, "n/a".center(first_w))
-        self.assertIn("5h00m", text)
-        self.assertNotIn("5h0m ", text)             # not the unpadded form
-        self.assertIn(GREEN + "5h00m", raw)
-        self.assertNotIn("0%", text)                # never a fabricated percentage
-
-    def test_grok_row_stays_exactly_the_expected_width(self):
-        _raw, text = self._grok_line(80)
-        self.assertEqual(visible_len(text), 79)  # three-cell age in four-cell data field
-
-    def test_grok_weekly_is_unchanged_and_still_double_dash_when_missing(self):
-        _raw, text = self._grok_line(80)
-        agent_w, first_w, second_w, reset_w, gap, block_gap = table_geometry()
-        week_start = agent_w + 1 + first_w + gap + reset_w + block_gap
-        week_meter = text[week_start:week_start + second_w]
-        self.assertEqual(week_meter.strip(), "--")
-        self.assertNotIn("n/a", week_meter)
-
-    def test_other_agents_missing_window_stays_unknown_double_dash_not_na(self):
+class MissingWindowTests(unittest.TestCase):
+    def test_missing_window_stays_unknown_double_dash_not_na(self):
         agents = [
             AgentStatus("codex", "CODEX", None,
                         Window(46.0, NOW + 34 * 3600, 10080),
@@ -442,11 +388,52 @@ class GrokUnsupportedFiveHourTests(unittest.TestCase):
         self.assertNotIn("n/a", codex)
         self.assertNotIn("5h00m", codex)
 
-    def test_compact_tier_also_places_the_na_placeholder(self):
-        out = plain(render(sample_agents(), NOW, 60, NOW + 28, 60))
-        grok = next(l for l in out.split("\n") if l.startswith("GROK"))
-        self.assertIn("n/a", grok)
-        self.assertIn("5h00m", grok)
+
+class NoteLineTests(unittest.TestCase):
+    """A row's optional ``note`` is one muted line under it, from the 5h column."""
+
+    def _agents(self, **overrides):
+        fields = dict(key="zai", display_name="Z.AI",
+                      five_hour=Window(12.0, NOW + 3 * 3600, 300),
+                      weekly=Window(20.0, NOW + 5 * 86400, 10080),
+                      freshness_kind="live", source_age=3.0, last_activity=None,
+                      availability="ok", note="today 42 req 1.2M tok")
+        fields.update(overrides)
+        return sample_agents()[:2] + [AgentStatus(**fields)]
+
+    def test_note_is_a_line_under_its_row_starting_at_the_5h_column(self):
+        lines = plain(render(self._agents(), NOW, 60, NOW + 28, 80)).split("\n")
+        self.assertEqual(len(lines), 7)
+        self.assertTrue(lines[4].startswith("Z.AI "))
+        self.assertEqual(lines[5], " " * 11 + "today 42 req 1.2M tok")
+
+    def test_ok_note_is_muted(self):
+        out = render(self._agents(), NOW, 60, NOW + 28, 80)
+        self.assertIn(MUTED + "today 42 req 1.2M tok", out)
+
+    def test_note_is_clipped_to_the_table_width(self):
+        out = render(self._agents(note="x" * 200), NOW, 60, NOW + 28, 62)
+        for line in plain(out).split("\n"):
+            self.assertLessEqual(visible_len(line), 62)
+
+    def test_standard_pane_fits_three_rows_and_one_note(self):
+        frame = plain(render_frame(self._agents(), NOW, 60, NOW + 28, 62, 7))
+        lines = frame.split("\n")
+        self.assertEqual(len(lines), 7)
+        self.assertIn("today 42 req", lines[5])
+        self.assertIn("refresh in", lines[6])
+
+    def test_narrow_text_tier_omits_the_note(self):
+        out = plain(render(self._agents(), NOW, 60, NOW + 28, 30))
+        self.assertNotIn("today", out)
+
+    def test_stale_row_shows_its_age_in_orange_and_keeps_values(self):
+        out = render(self._agents(availability="stale", freshness_kind="cache", source_age=420.0,
+                                  note="HTTP 429: rate limited"), NOW, 60, NOW + 28, 80)
+        row = next(l for l in out.split("\n") if plain(l).startswith("Z.AI"))
+        self.assertIn(ORANGE + "7m", row)
+        self.assertIn("12%", plain(row))
+        self.assertIn(ORANGE + "HTTP 429: rate limited", out)
 
 
 class EmptyAndErrorTests(unittest.TestCase):
