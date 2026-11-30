@@ -1,5 +1,5 @@
 [Unit]
-Description=Agent Status Keepalive (Claude/Codex idle-silence pinger)
+Description=Agent Status Keepalive (Claude/Codex/Z.ai idle-silence pinger)
 After=default.target
 
 [Service]

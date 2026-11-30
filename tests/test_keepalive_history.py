@@ -24,6 +24,18 @@ from agentstatus.keepalive import observe
 from agentstatus.keepalive import render
 from agentstatus.keepalive.providers import ClaudeKeepalive, CodexKeepalive, PingResult
 
+from _fixtures import block_real_zai_key
+
+_ZAI_GUARD = block_real_zai_key()
+
+
+def setUpModule():
+    _ZAI_GUARD.start()
+
+
+def tearDownModule():
+    _ZAI_GUARD.stop()
+
 UTC = dt.timezone.utc
 
 

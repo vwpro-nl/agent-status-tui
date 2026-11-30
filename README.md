@@ -104,13 +104,12 @@ part of Z.ai's documented API and may change without notice.
 ## Keepalive
 
 A standalone, self-contained component (`agentstatus/keepalive/`, no
-dependency on the rest of this project) that pings Claude and Codex
+dependency on the rest of this project) that pings Claude, Codex and Z.ai
 just often enough that a long-idle session doesn't lapse — and no more than
-that. Z.ai is deliberately not part of keepalive: it is never pinged and
-keepalive makes no Z.ai calls of any kind.
+that.
 
 **Fixed wall-clock cycles, not a floating timer.** Every cycle runs at
-`:00` and `:30`, visiting agents in a fixed order (`claude`, `codex`),
+`:00` and `:30`, visiting agents in a fixed order (`claude`, `codex`, `zai`),
 each agent's slot a minimum of 5 seconds after the previous one
 (never more than one provider process at a time; readable, human-scannable
 history). Sequential execution means a slot that legitimately takes longer
@@ -130,6 +129,21 @@ that slot
 This is the whole point: minimise token spend while still guaranteeing a
 ping within about 30 minutes of genuine idleness, per agent, independently.
 
+**Z.ai.** Z.ai has no CLI session files, so its slot asks Z.ai's quota
+endpoint instead: while a 5-hour window is running (whoever started it), the
+slot skips; when none is, it pings — at most one ping per 5-hour window. The
+ping is one direct request to the plan's coding endpoint
+(`/api/coding/paas/v4/chat/completions`, so it draws on the plan's quota,
+not the account balance), as small as the API allows: `glm-5.3-flash` (the
+plan's cheapest model), the prompt `OK`, `max_tokens` 1, `reasoning_effort`
+low (thinking cannot be switched off for this model), no system prompt, no
+tools, no streaming; the reply is not read. Z.ai documents the 5-hour credits
+as "dynamically refreshed; credit quota resets 5 hours after consumption",
+and its quota endpoint shows a reset time 5 hours after the first use in a
+window. The key handling is the dashboard's (keyring at request time, only
+in the `Authorization` header). `--model` and `--prompt` apply to Claude and
+Codex only; `AGENT_STATUS_ZAI=0` leaves Z.ai out.
+
 ```
 ./agent-status-tui keepalive              # interactive live table
 ./agent-status-tui keepalive --once       # one immediate, forced ping per agent (bypasses SKIP), no wait
@@ -138,7 +152,7 @@ ping within about 30 minutes of genuine idleness, per agent, independently.
 ```
 
 `--cycle-now` is not a fourth kind of ping: it is exactly one real cycle
-(fixed order, the real 0/5s stagger, the real activity-aware PING/SKIP
+(fixed order, the real 0/5/10s stagger, the real activity-aware PING/SKIP
 decision, the real history/observation callback), just with this moment as
 its boundary instead of waiting for the next `:00`/`:30` — then it exits.
 It never touches or reschedules the normal `:00`/`:30` production cadence.

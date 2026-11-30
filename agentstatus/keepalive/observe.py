@@ -21,6 +21,9 @@ self-contained and depends on no other subsystem in this project:
   dashboard's Claude adapter reads (the Omarchy usage cache, else
   ``~/.claude.json``'s ``cachedUsageUtilization``). ``~/.claude/.credentials.json``
   is never opened.
+- Z.ai: one ``GET`` of its monitoring quota endpoint (the same call the
+  dashboard's Z.ai adapter makes; see :mod:`agentstatus.keepalive.zai` for
+  the key handling) -- a monitoring call, not a model call.
 
 Every failure mode (missing CLI, timeout, malformed response, missing
 cache) degrades
@@ -40,6 +43,8 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Any
+
+from . import zai as zai_api
 
 APP_SERVER_TIMEOUT_SECONDS = 5.0
 
@@ -323,6 +328,25 @@ def observe_claude(claude_home: Path) -> Snapshot:
     return _unavailable("no local Claude usage cache available")
 
 
+# --- Z.ai ---------------------------------------------------------------------
+
+
+def _zai_window(raw: tuple | None) -> Window | None:
+    if raw is None:
+        return None
+    used, resets_at = raw
+    return Window(used_percent=used, resets_at=_reset_iso(resets_at))
+
+
+def observe_zai(quota_call=zai_api.read_quota) -> Snapshot:
+    """One quota read. Errors become a fixed, key-free "unavailable" detail."""
+    try:
+        five_hour, weekly = quota_call()
+    except zai_api.ZaiError as exc:
+        return _unavailable(f"zai quota: {exc.text}")
+    return Snapshot("ok", _zai_window(five_hour), _zai_window(weekly))
+
+
 def observe(agent_key: str, *, codex_home: Path | None = None, codex_command: list[str] | None = None,
            claude_home: Path | None = None) -> Snapshot:
     """Dispatch by agent key. Any unexpected error still degrades safely --
@@ -335,6 +359,8 @@ def observe(agent_key: str, *, codex_home: Path | None = None, codex_command: li
         if agent_key == "claude":
             assert claude_home is not None
             return observe_claude(claude_home)
+        if agent_key == "zai":
+            return observe_zai()
     except Exception:
         return _unavailable(f"{agent_key} observation failed unexpectedly")
     return _unavailable(f"unknown agent: {agent_key}")

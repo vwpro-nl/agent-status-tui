@@ -128,3 +128,15 @@ def claude_activity(env: Env, *, transcript_ts=None, history_ts=None):
             json.dumps({"display": "hi", "timestamp": int(history_ts * 1000),
                         "project": "/x"}) + "\n",
         )
+
+
+def block_real_zai_key():
+    """A patcher no keepalive test runs without: the real Z.ai key (and so the
+    real API) can never be reached; a provider left unpatched just fails."""
+    from unittest.mock import patch
+    from agentstatus.keepalive import zai
+
+    def refuse():
+        raise zai.ZaiError("no Z.ai key in keyring")
+
+    return patch.object(zai, "read_key", refuse)

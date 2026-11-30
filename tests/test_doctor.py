@@ -14,6 +14,18 @@ from agentstatus import doctor
 from agentstatus.keepalive import history as keepalive_history
 from agentstatus.keepalive.persistence import STATE_SCHEMA, save_state
 
+from _fixtures import block_real_zai_key
+
+_ZAI_GUARD = block_real_zai_key()
+
+
+def setUpModule():
+    _ZAI_GUARD.start()
+
+
+def tearDownModule():
+    _ZAI_GUARD.stop()
+
 UTC = dt.timezone.utc
 
 

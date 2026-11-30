@@ -34,12 +34,14 @@ Check that the Z.ai key is present in the keyring without printing it:
 ## Keepalive
 
 Production cadence: fixed wall-clock cycles at every `:00` and `:30`, fixed
-agent order (claude, codex), each agent's slot a minimum of 5 seconds
+agent order (claude, codex, zai), each agent's slot a minimum of 5 seconds
 after the previous one (a floor, not an exact guarantee — a slot that
 genuinely takes longer, e.g. a real ping, pushes the next one later too).
 At its own slot each agent independently checks its own real activity; if
 it was active within the last ~30 minutes it **skips** the ping (no cost),
-otherwise it pings. See `README.md` for the full rationale.
+otherwise it pings. Z.ai skips while its 5-hour window is running (read from
+its quota endpoint) and pings only when none is. See `README.md` for the full
+rationale.
 
 Interactive live table (in-place, one row per agent):
 
@@ -55,7 +57,7 @@ scheduled slot would have skipped it right now:
 Run exactly one *normal*, activity-aware production cycle right now (this
 moment as the cycle's own boundary, not the next `:00`/`:30`) and exit — a
 manual production diagnostic that goes through the real
-`CycleRunner.run_cycle()`, the real fixed order and 0/5s stagger, the
+`CycleRunner.run_cycle()`, the real fixed order and 0/5/10s stagger, the
 real PING/SKIP decision per agent, and the real history/observation
 callback, so every slot lands in the same history a real scheduled cycle
 would produce. Never alters the normal `:00`/`:30` schedule:

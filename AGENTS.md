@@ -9,24 +9,30 @@ rate-limit evidence, and renders one row per agent in a shared table.
 
 - Python standard library only. No third-party runtime or test dependencies.
 - Read-only with respect to every provider's data. The only outbound network
-  call is the dashboard's Z.ai adapter's one bounded `GET` to Z.ai's
+  calls go to Z.ai: the dashboard's Z.ai adapter's one bounded `GET` to the
   monitoring endpoint `/api/monitor/usage/quota/limit`, throttled to at most
-  one fetch per 5 minutes with a longer back-off after HTTP 429. Keepalive makes no
-  network calls of its own and never touches Z.ai; there is no other
-  network access anywhere in the project.
+  one fetch per 5 minutes with a longer back-off after HTTP 429; and
+  keepalive's Z.ai slot (see `agentstatus/keepalive/zai.py`): the same
+  quota `GET` for its activity check and its observation, and, only when no
+  5-hour window is running, one minimal `POST` to the plan's coding endpoint
+  `/api/coding/paas/v4/chat/completions` (`glm-5.3-flash`, prompt `OK`,
+  `max_tokens` 1, `reasoning_effort` low; no system prompt, no tools, no
+  streaming). There is no other network access anywhere in the project.
 - `~/.codex/auth.json` and `~/.claude/.credentials.json` are never opened.
   The Z.ai API key is read from the GNOME keyring (`secret-tool lookup
-  service z-ai key api`) only at the moment of a fetch, placed only in the
+  service z-ai key api`) only at the moment of a request, placed only in the
   `Authorization` header, and never logged, cached, written to disk, put in
   any argv, or surfaced in any status/error text (error text is fixed
-  strings plus at most an HTTP status or a sanitised server message). Tests
-  use a fake key with a stubbed `secret-tool` and HTTP layer.
+  strings plus at most an HTTP status, a numeric API error code, or a
+  sanitised server message). Tests use a fake key with a stubbed
+  `secret-tool` and HTTP layer; keepalive tests run behind a guard that
+  refuses the real key.
 - The dashboard's Codex adapter and keepalive's own per-slot Codex
   observation may each spawn a bounded, short-lived `codex app-server --stdio`
   subprocess purely to read rate limits. Nothing in this project ever starts
   a model turn or a provider session solely to measure status — the one
-  exception is keepalive's own deliberate, minimal "Reply only: OK" ping
-  turn, whose entire purpose is keeping the session alive, not measurement,
+  exception is keepalive's own deliberate, minimal ping turn ("Reply only:
+  OK" for Claude and Codex, the minimal Z.ai request above), whose entire purpose is keeping the session alive, not measurement,
   and which keepalive skips entirely for a given agent/slot when that
   agent already has sufficiently recent real activity (see the keepalive
   structure notes below).
@@ -64,8 +70,8 @@ core.py         clock-aligned scheduler: fixed :00/:30 cycles (CycleRunner),
                  decision per agent (KeepaliveAgent) -- the one documented,
                  fixed-window interpretation this project performs; a
                  ping's own outcome is still read only as PingResult.ok/error
-providers.py     one minimal "Reply only: OK" ping + one activity check per
-                 provider
+providers.py     one minimal ping + one activity check per provider
+zai.py           Z.ai key read, minimal model call and quota read (HTTP)
 persistence.py   per-agent scheduler state (last *ping* outcome only -- a
                  SKIP never touches it)
 history.py       per-agent chronological event history: atomic append +
@@ -79,12 +85,15 @@ cli.py           `keepalive` / `keepalive history` / `keepalive monitor`
 
 Production cadence is fixed wall-clock cycles at every `:00` and `:30`
 (`CYCLE_SECONDS = 1800` in `core.py`), not a floating per-agent interval.
-Every cycle visits agents in one fixed order (`claude`, `codex`)
-with a `AGENT_STAGGER_SECONDS = 5` offset between them. Z.ai is not a
-keepalive agent: no pings, no model calls, no observation. At its own slot, an
+Every cycle visits agents in one fixed order (`claude`, `codex`, `zai`)
+with a `AGENT_STAGGER_SECONDS = 5` offset between them. At its own slot, an
 agent SKIPs (no ping, no model turn, no state write) when it has real
 activity within `ACTIVITY_WINDOW_SECONDS = 1800` of that slot; otherwise it
-PINGs. `LEGACY_INTERVAL_SECONDS = 3001` is kept only as a documented
+PINGs. Z.ai has no local activity evidence: its activity is the start of
+its running 5-hour window as its quota endpoint reports it, with a 5-hour
+activity window (`ZaiKeepalive.activity_window`), so its slot SKIPs while
+any window runs and pings at most once per window. `AGENT_STATUS_ZAI=0`
+leaves Z.ai out of keepalive too. `LEGACY_INTERVAL_SECONDS = 3001` is kept only as a documented
 historical constant (see STATUS.md) -- nothing schedules against it.
 
 A slot's action (`PING`/`SKIP`), the ping's technical outcome (`OK`/`FAILED`)

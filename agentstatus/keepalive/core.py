@@ -10,8 +10,8 @@ timer:
   from the real clock, so a late-running cycle can never drift the next
   one.
 - Every cycle visits agents in one fixed order, each agent's slot offset by
-  :data:`AGENT_STAGGER_SECONDS` from the cycle boundary (0s and 5s for the
-  two-agent order) -- readable logs/history, and never more than one
+  :data:`AGENT_STAGGER_SECONDS` from the cycle boundary (0s, 5s and 10s for
+  the three-agent order) -- readable logs/history, and never more than one
   provider process started at once.
 - At its own slot, one agent decides ``PING`` or ``SKIP`` purely from its
   own :meth:`KeepaliveAgent.decide` (:data:`ACTIVITY_WINDOW_SECONDS` of its
@@ -55,11 +55,13 @@ CYCLE_SECONDS = 1800
 AGENT_STAGGER_SECONDS = 5
 
 # A slot's PING/SKIP decision looks back exactly this far for real activity.
-# Fixed and explicit by design -- not adaptive, not provider-tuned, not a
-# search: the same 1800s (one cycle) for every agent, every cycle. Real
-# activity at least this recent means a keepalive ping would be redundant
-# (the provider has already seen the user this cycle); older or unknown
-# activity means PING.
+# Fixed and explicit by design -- not adaptive, not a search: 1800s (one
+# cycle) for every agent, every cycle. Real activity at least this recent
+# means a keepalive ping would be redundant (the provider has already seen
+# the user this cycle); older or unknown activity means PING. The one
+# exception is a provider that declares its own fixed ``activity_window``
+# (Z.ai: its activity is the start of its running 5-hour window, so its
+# window is those 5 hours -- see ZaiKeepalive).
 ACTIVITY_WINDOW_SECONDS = 1800
 
 ACTION_PING = "ping"
@@ -136,10 +138,12 @@ class KeepaliveAgent:
 
     def __init__(self, provider: Provider, state_path: Path, *,
                  clock: Callable[[], dt.datetime] = utc_now,
-                 activity_window: int = ACTIVITY_WINDOW_SECONDS):
+                 activity_window: int | None = None):
         self.provider = provider
         self.state_path = state_path
         self.clock = clock
+        if activity_window is None:
+            activity_window = getattr(provider, "activity_window", ACTIVITY_WINDOW_SECONDS)
         self.activity_window = activity_window
 
     def load(self) -> tuple[dict[str, Any], bool]:

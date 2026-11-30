@@ -32,6 +32,18 @@ from agentstatus.keepalive.core import (
 from agentstatus.keepalive.persistence import STATE_SCHEMA, load_state, save_state
 from agentstatus.keepalive.providers import ClaudeKeepalive, CodexKeepalive, PingResult
 
+from _fixtures import block_real_zai_key
+
+_ZAI_GUARD = block_real_zai_key()
+
+
+def setUpModule():
+    _ZAI_GUARD.start()
+
+
+def tearDownModule():
+    _ZAI_GUARD.stop()
+
 UTC = dt.timezone.utc
 KEEPALIVE_PACKAGE_ROOT = Path(keepalive.__file__).parent
 
@@ -704,7 +716,7 @@ class KeepaliveCliDispatchTests(unittest.TestCase):
              redirect_stdout(io.StringIO()):
             rc = keepalive_cli.main(["--once", "--state-dir", tmp, "--model", "fixture"])
         self.assertEqual(rc, 0)
-        self.assertEqual(ping_once.call_count, 2)
+        self.assertEqual(ping_once.call_count, len(keepalive_cli.AGENTS))
         run.assert_not_called()
 
     def test_continuous_mode_calls_cycle_runner_never_ping_once(self):
@@ -791,7 +803,7 @@ class KeepaliveCycleNowTests(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
     def _fake_providers(self, clock, activity):
-        return {key: NamedFakeProvider(key, clock, activity_at=activity) for key in ("claude", "codex")}
+        return {key: NamedFakeProvider(key, clock, activity_at=activity) for key in keepalive_cli.AGENTS}
 
     def _fake_cycle_runner_factory(self, clock):
         # main() constructs its own CycleRunner internally with the real
@@ -879,10 +891,11 @@ class KeepaliveCycleNowTests(unittest.TestCase):
                 rc = keepalive_cli.main(["--cycle-now", "--state-dir", str(state_dir), "--model", "fixture"])
             self.assertEqual(rc, 0)
             timestamps = {}
-            for key in ("claude", "codex"):
+            for key in keepalive_cli.AGENTS:
                 events = keepalive_history_module.load_events(keepalive_history_module.history_path(state_dir, key))
                 timestamps[key] = dt.datetime.fromisoformat(events[0]["timestamp"].replace("Z", "+00:00"))
         self.assertEqual((timestamps["codex"] - timestamps["claude"]).total_seconds(), AGENT_STAGGER_SECONDS)
+        self.assertEqual((timestamps["zai"] - timestamps["codex"]).total_seconds(), AGENT_STAGGER_SECONDS)
 
     def test_cycle_now_one_agents_failure_does_not_block_the_others(self):
         clock = Clock()
@@ -894,6 +907,7 @@ class KeepaliveCycleNowTests(unittest.TestCase):
         providers = {
             "claude": ExplodingProvider("claude", clock, activity_at=None),
             "codex": NamedFakeProvider("codex", clock, activity_at=None),
+            "zai": NamedFakeProvider("zai", clock, activity_at=None),
         }
         fixed = _fixture_snapshot()
         with tempfile.TemporaryDirectory() as tmp:

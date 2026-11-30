@@ -1,4 +1,4 @@
-"""``agent-status-tui keepalive``: runs Claude/Codex keepalive pings.
+"""``agent-status-tui keepalive``: runs Claude/Codex/Z.ai keepalive pings.
 
 Production cadence is fixed wall-clock cycles at every ``:00`` and ``:30``
 (see :mod:`agentstatus.keepalive.core`), visiting agents in one fixed order
@@ -47,13 +47,13 @@ from . import history as keepalive_history
 from . import observe as keepalive_observe
 from . import render as keepalive_render
 from .core import CycleRunner, KeepaliveAgent, utc_now
-from .providers import ClaudeKeepalive, CodexKeepalive
+from .providers import ClaudeKeepalive, CodexKeepalive, ZaiKeepalive
 
 # Fixed, canonical agent order. Every cycle visits agents in exactly this
 # order; changing it changes which agent lands on which stagger offset, so it
-# is not changed casually. Z.ai is deliberately absent: it is shown on the
-# dashboard only and never pinged (no model calls).
-AGENTS: tuple[str, ...] = ("claude", "codex")
+# is not changed casually. Z.ai comes last (appended, so Claude and Codex keep
+# their offsets).
+AGENTS: tuple[str, ...] = ("claude", "codex", "zai")
 CSI = "\x1b["
 
 # How long to back off before restarting the cycle loop after an unexpected
@@ -68,11 +68,20 @@ def default_root() -> Path:
     return Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "agent-status-tui" / "keepalive"
 
 
+def active_agents() -> tuple[str, ...]:
+    """:data:`AGENTS`, without Z.ai when ``AGENT_STATUS_ZAI`` switches it off
+    (the same switch that turns off the dashboard's Z.ai row and calls)."""
+    zai_off = os.environ.get("AGENT_STATUS_ZAI", "").strip().lower() in ("0", "off", "no", "false")
+    return tuple(key for key in AGENTS if not (key == "zai" and zai_off))
+
+
 def _build_provider(agent: str, args: argparse.Namespace) -> Any:
     # Keepalive never manages model choice on its own: --model is passed
     # through as-is (None when the caller didn't set it), and every provider
     # omits its -m/--model flag entirely in that case, deferring to the
     # provider CLI's own configured default.
+    if agent == "zai":
+        return ZaiKeepalive()
     if agent == "codex":
         return CodexKeepalive(
             args.codex_home, model=args.model, prompt=args.prompt,
@@ -85,6 +94,8 @@ def _build_provider(agent: str, args: argparse.Namespace) -> Any:
 
 
 def _observe_for(key: str, args: argparse.Namespace) -> keepalive_observe.Snapshot:
+    if key == "zai":
+        return keepalive_observe.observe("zai")
     if key == "codex":
         return keepalive_observe.observe(
             "codex", codex_home=args.codex_home, codex_command=shlex.split(args.codex_command))
@@ -134,9 +145,9 @@ def _fmt(value: str | None) -> str:
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone().strftime("%H:%M:%S")
 
 
-def render_table(rows: dict[str, dict[str, Any]]) -> str:
+def render_table(rows: dict[str, dict[str, Any]], agents: tuple[str, ...] = AGENTS) -> str:
     lines = [f"{'AGENT':<8} {'LAST':<10} {'NEXT':<10} {'ACTION':<8} {'STATUS':<8}"]
-    for key in AGENTS:
+    for key in agents:
         row = rows.get(key, {})
         lines.append(f"{key.upper():<8} {row.get('last', '-'):<10} {row.get('next', '-'):<10} "
                      f"{row.get('action', '-'):<8} {row.get('status', 'waiting'):<8}")
@@ -199,9 +210,11 @@ def _supervised_run(runner: CycleRunner, on_event: Any = None, on_wait: Any = No
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-status-tui keepalive")
     parser.add_argument("--model",
-                        help="explicit provider model for all agents; omit to let each "
-                             "provider CLI use its own configured default")
-    parser.add_argument("--prompt", default="Reply only: OK")
+                        help="explicit provider model for Claude and Codex; omit to let each "
+                             "provider CLI use its own configured default (Z.ai's ping model "
+                             "is fixed)")
+    parser.add_argument("--prompt", default="Reply only: OK",
+                        help="ping prompt for Claude and Codex (Z.ai's minimal prompt is fixed)")
     parser.add_argument("--scratch-dir", type=Path,
                         help="parent directory for temporary probe workspaces (Codex)")
     parser.add_argument("--claude-command", default="claude")
@@ -306,8 +319,9 @@ def main(argv: list[str]) -> int:
     if argv and argv[0] == "monitor":
         return monitor_main(argv[1:])
     args = build_parser().parse_args(argv)
+    keys = active_agents()
 
-    rows: dict[str, dict[str, Any]] = {key: {"status": "waiting"} for key in AGENTS}
+    rows: dict[str, dict[str, Any]] = {key: {"status": "waiting"} for key in keys}
     lock = threading.Lock()
     running = True
 
@@ -320,7 +334,7 @@ def main(argv: list[str]) -> int:
 
     def on_wait(status: dict[str, Any]) -> None:
         with lock:
-            for key in AGENTS:
+            for key in keys:
                 rows[key]["next"] = _fmt(status["scheduled_at"])
                 rows[key].setdefault("status", "waiting")
 
@@ -334,7 +348,7 @@ def main(argv: list[str]) -> int:
         _record_history(key, record, args)
 
     agents = []
-    for key in AGENTS:
+    for key in keys:
         provider = _build_provider(key, args)
         state_path = args.state_dir / f"{key}.json"
         agents.append((key, KeepaliveAgent(provider, state_path)))
@@ -361,7 +375,7 @@ def main(argv: list[str]) -> int:
         for thread in threads:
             thread.join()
         with lock:
-            sys.stdout.write(render_table(rows) + "\n")
+            sys.stdout.write(render_table(rows, keys) + "\n")
             sys.stdout.flush()
         return 0
 
@@ -379,7 +393,7 @@ def main(argv: list[str]) -> int:
         boundary = utc_now()
         runner.run_cycle(boundary, on_event=on_event)
         with lock:
-            sys.stdout.write(render_table(rows) + "\n")
+            sys.stdout.write(render_table(rows, keys) + "\n")
             sys.stdout.flush()
         return 0
 
@@ -390,7 +404,8 @@ def main(argv: list[str]) -> int:
         def service_event(record: dict[str, Any]) -> None:
             key = record["agent"]
             if record["action"] == "skip":
-                _log_line(sys.stdout, f"{key.upper()}: skip (recent activity)")
+                reason = "5h window running" if key == "zai" else "recent activity"
+                _log_line(sys.stdout, f"{key.upper()}: skip ({reason})")
             elif record["ping_status"] == "ok":
                 _log_line(sys.stdout, f"{key.upper()}: ping ok")
             else:
@@ -398,7 +413,7 @@ def main(argv: list[str]) -> int:
             _record_history(key, record, args)
 
         _log_line(sys.stdout,
-                  f"keepalive service starting: {', '.join(k.upper() for k in AGENTS)} "
+                  f"keepalive service starting: {', '.join(k.upper() for k in keys)} "
                   f"(cycle=:00/:30, stagger={runner.stagger}s)")
         thread = threading.Thread(
             target=_supervised_run, args=(runner, service_event, None), daemon=True)
@@ -417,7 +432,7 @@ def main(argv: list[str]) -> int:
     last_frame: str | None = None
     while running and thread.is_alive():
         with lock:
-            frame = render_table(rows)
+            frame = render_table(rows, keys)
         if interactive:
             printed_lines = _redraw(frame, printed_lines)
         else:

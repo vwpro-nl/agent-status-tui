@@ -75,6 +75,36 @@ net als bij de andere agents, alleen in de data-kolom (oranje leeftijd of
 `ERR`); de tekst staat in `detail`. De beschrijving hierboven van de
 notitieregel en `model-usage` is daarmee historisch.
 
+## Z.ai-ping in keepalive (2026-11-30)
+
+Z.ai doet nu mee in keepalive, als derde agent (`claude`, `codex`, `zai`;
+0s/5s/10s). "Geen Z.ai-keepalive" hierboven is daarmee historisch.
+
+- **Ping:** één `POST` naar het coding-endpoint van het plan
+  (`/api/coding/paas/v4/chat/completions`; het algemene `/api/paas/v4` zou
+  het accountsaldo belasten in plaats van het plan) met `glm-5.3-flash`
+  (het goedkoopste model van het plan: invoer 1,15, uitvoer 4 per 10.000
+  tokens in credits), prompt `OK`, `max_tokens` 1 (het gedocumenteerde
+  minimum), `reasoning_effort` low (denken kan bij dit model niet uit),
+  zonder systeemprompt, tools of streaming. Alleen de HTTP-uitkomst telt;
+  het antwoord wordt niet gelezen. Sleutelbehandeling als in de adapter.
+- **Planning:** Z.ai heeft geen lokale sessiebestanden. De activiteit is het
+  begin van het lopende 5h-venster volgens het quota-endpoint (reset min
+  5 uur), met een activiteitsvenster van 5 uur: de slot slaat over zolang er
+  een venster loopt (wie het ook startte) en pingt alleen als er geen
+  loopt, dus hooguit één ping per venster. Onleesbaar quotum = onbekende
+  activiteit = ping.
+- **Documentatie Z.ai:** "5-hour credits: dynamically refreshed; credit quota
+  resets 5 hours after consumption" (devpack-overzicht).
+- **Live (10:33):** vóór de ping 5h 0% zonder reset (TUI: `ready`); de ping
+  kostte 14 tokens (13 prompt, 1 uitvoer, 0 redeneren, 0 cache),
+  `finish_reason` `length`, 1,0 s; daarna 5h 1% met reset 15:33:04, precies
+  5 uur na de ping; de TUI toont `1%  4h59m`. Het endpoint rondt af: 14
+  tokens zijn ongeveer 0,002 van de 2.000 credits van het 5h-venster (Lite).
+- `--model`/`--prompt` gelden alleen voor Claude en Codex.
+  `AGENT_STATUS_ZAI=0` laat Z.ai ook in keepalive weg. De geïnstalleerde unit
+  heeft alleen een nieuwe beschrijving.
+
 ## Huidige repository-status (historisch, 2026-09)
 
 Working tree bevat (nog niet gecommit — commit/push is voor deze taken niet
@@ -275,6 +305,12 @@ verwijderd. Zie `docs/calibrator-research.md`.
 ```
 python3 -m unittest discover -s tests
 ```
+
+384 tests, groen (2026-11-30, na de Z.ai-ping in keepalive;
+`tests/test_keepalive_zai.py`: het minimale verzoek naar het coding-endpoint,
+fouttekst zonder sleutel, quotum lezen, overslaan zolang een 5h-venster
+loopt, observatie, agentvolgorde en `AGENT_STATUS_ZAI=0`; keepalive-tests
+draaien achter een vangnet dat de echte sleutel weigert).
 
 365 tests, groen (2026-11-29, na de vorm met één regel voor Z.AI;
 `tests/test_adapters_zai.py`: parsing van quota/limit (5h + week,

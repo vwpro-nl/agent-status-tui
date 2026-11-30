@@ -1,11 +1,13 @@
 """Self-contained provider pings and activity detection.
 
-Each provider class below is entirely local to this package: one minimal,
-non-interactive, read-only "Reply only: OK" CLI turn per ping (exit code 0
-means ok, anything else means fail, with a short usable error), and one
-filesystem mtime check per activity detection. Nothing here parses tokens,
-cache, cost, quota, or billing output, and nothing here interprets a
-response beyond its process exit code.
+Each provider class below is entirely local to this package. Claude and
+Codex: one minimal, non-interactive, read-only "Reply only: OK" CLI turn per
+ping (exit code 0 means ok, anything else means fail, with a short usable
+error), and one filesystem mtime check per activity detection. Z.ai has no
+CLI and no local session files: one minimal HTTP model call per ping and one
+quota read per activity detection (see :mod:`agentstatus.keepalive.zai`).
+Nothing here parses tokens, cache, cost, or billing output, and nothing here
+interprets a response beyond its exit code or HTTP outcome.
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import Callable, Mapping
+
+from . import zai as zai_api
 
 PROMPT = "Reply only: OK"
 TIMEOUT_SECONDS = 120.0
@@ -137,3 +141,50 @@ class CodexKeepalive:
                 argv += ["-m", self.model]
             argv += ["-C", scratch, self.prompt]
             return self.runner(argv, env=env)
+
+
+class ZaiKeepalive:
+    """Z.ai (GLM Coding Plan): no CLI, no local session files.
+
+    The ping is one minimal HTTP model call (:func:`zai_api.chat_ping`); its
+    model and prompt are fixed there for the lowest possible cost, so the
+    shared ``--model``/``--prompt`` options do not apply to it.
+
+    Activity is the start of the plan's running 5-hour window, as Z.ai's own
+    quota endpoint reports it (its reset time minus 5 hours: the first use
+    counted in that window). With :attr:`activity_window` set to those same
+    5 hours, a slot SKIPs for as long as a window is running -- whoever
+    started it -- and PINGs only when none is: at most one ping per window.
+    An unreadable quota means unknown activity, which is never "recent".
+    """
+
+    key = "zai"
+    display_name = "Z.AI"
+    activity_window = zai_api.FIVE_HOUR_SECONDS
+
+    def __init__(self, *, ping_call: Callable[[], object] = zai_api.chat_ping,
+                 quota_call: Callable[[], tuple] = zai_api.read_quota):
+        self.ping_call = ping_call
+        self.quota_call = quota_call
+
+    def detect_activity(self) -> dt.datetime | None:
+        try:
+            five_hour, _weekly = self.quota_call()
+        except Exception:
+            return None
+        resets_at = five_hour[1] if five_hour else None
+        if resets_at is None:
+            return None
+        try:
+            return dt.datetime.fromtimestamp(resets_at - zai_api.FIVE_HOUR_SECONDS, dt.timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+
+    def ping(self) -> PingResult:
+        try:
+            self.ping_call()
+        except zai_api.ZaiError as exc:
+            return PingResult(False, exc.text)
+        except Exception:
+            return PingResult(False, "unexpected error")
+        return PingResult(True, None)
