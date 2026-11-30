@@ -23,7 +23,7 @@ class SharedColorsTests(unittest.TestCase):
         self.assertEqual(m.CYAN, "\x1b[38;5;82m")
         self.assertEqual(m.MUTED, "\x1b[38;2;1;2;3m")
         self.assertEqual(m.BAR_FILL_OK, "\x1b[48;2;10;11;12m")
-        self.assertEqual(m.BAR_FILL_WARN, "\x1b[48;5;7m")
+        self.assertFalse(hasattr(m, "BAR_FILL_WARN"))     # no amber meter step any more
         self.assertEqual(m.BAR_FILL_HIGH, "\x1b[48;2;255;255;255m")
 
     def test_built_in_values_without_the_file_or_with_bad_lines(self):

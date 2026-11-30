@@ -231,9 +231,12 @@ class BarTests(unittest.TestCase):
 
     def test_capacity_colours_are_the_battery_status_tui_palette(self):
         # fills lifted straight from battery-status-tui's BATTERY_COLOR_STOPS
-        self.assertIn("48;2;20;105;50", bar(50.0, None, 14))    # green  < 70% used
-        self.assertIn("48;2;175;110;25", bar(80.0, None, 14))   # amber 70-90% used
-        self.assertIn("48;2;155;35;30", bar(95.0, None, 14))    # red    >= 90% used
+        self.assertIn("48;2;20;105;50", bar(50.0, None, 14))    # green  < 90% used
+        self.assertIn("48;2;20;105;50", bar(80.0, None, 14))    # green  (no amber step at 70%)
+        self.assertNotIn("48;2;175;110;25", bar(80.0, None, 14))
+        self.assertIn("48;2;20;105;50", bar(89.9, None, 14))
+        self.assertIn("48;2;155;35;30", bar(90.0, None, 14))    # red    >= 90% used
+        self.assertIn("48;2;155;35;30", bar(95.0, None, 14))
         # empty background is a plain dark xterm 236
         self.assertIn("48;5;236", bar(50.0, None, 14))
         self.assertNotIn("48;5;238", bar(50.0, None, 14))

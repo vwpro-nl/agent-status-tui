@@ -32,14 +32,13 @@ MUTED = CSI + "38;5;244m"
 
 # Meter palette, harmonised with battery-status-tui.  The filled-capacity
 # backgrounds are taken straight from battery-status-tui's BATTERY_COLOR_STOPS
-# (graph.py): the "full/healthy" green at 100%, the mid amber at 50%, and the
-# red at 25% -- subdued rather than the previous bright pastels.  The empty
-# background is a plain dark xterm 236.  Thresholds and semantics are
-# unchanged: green < 70% used, amber < 90%, red otherwise.  A single light
+# (graph.py): the "full/healthy" green at 100% and the red at 25% -- subdued
+# rather than the previous bright pastels.  The empty background is a plain
+# dark xterm 236.  One threshold: green < 90% used, red otherwise (the former
+# amber step at 70% added little and was dropped).  A single light
 # text colour keeps the percentage and the elapsed marker readable across
 # every fill and the dark empty background.
 BAR_FILL_OK = CSI + "48;2;20;105;50m"      # battery SoC 100% (full/healthy)
-BAR_FILL_WARN = CSI + "48;2;175;110;25m"   # battery SoC 50% (mid amber)
 BAR_FILL_HIGH = CSI + "48;2;155;35;30m"    # battery SoC 25% (red)
 BAR_EMPTY_BG = CSI + "48;5;236m"           # dark empty-meter background
 BAR_TEXT_ON_FILL = CSI + "38;5;252m"
@@ -89,7 +88,7 @@ if "title" in _SHARED:
     CYAN = CSI + _sgr(_SHARED["title"]) + "m"
 if "muted" in _SHARED:
     MUTED = CSI + _sgr(_SHARED["muted"]) + "m"
-for _key, _name in (("ok", "BAR_FILL_OK"), ("pending", "BAR_FILL_WARN"), ("down", "BAR_FILL_HIGH")):
+for _key, _name in (("ok", "BAR_FILL_OK"), ("down", "BAR_FILL_HIGH")):
     if _key in _SHARED:
         globals()[_name] = CSI + _sgr(_SHARED[_key], "48") + "m"
 
@@ -362,10 +361,8 @@ def bar(
 
     overlay = place_label(width, label, marker_index)
 
-    if used_percent is None or used_percent < 70:
+    if used_percent is None or used_percent < 90:
         fill_bg = BAR_FILL_OK
-    elif used_percent < 90:
-        fill_bg = BAR_FILL_WARN
     else:
         fill_bg = BAR_FILL_HIGH
 
