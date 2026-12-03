@@ -63,7 +63,7 @@ def collect(
                 status = _error_status(module, detection, str(exc))
         statuses.append(status)
 
-    statuses = annotate(statuses, env)
+    statuses = annotate(statuses, env, now)
     visible = [s for s in statuses if not _should_hide(s, now)]
     visible.sort(
         key=lambda s: (s.last_activity is not None, s.last_activity or 0.0),

@@ -83,16 +83,29 @@ every refresh). No network access.
 
 ### Reviewer order
 
-A superscript in the last cell of the agent column (`¹`, `²`, `³`) shows the
-poortwachter's reviewer order: 1 Ergo, 2 Codex, 3 Claude (the reserve). It is
-read from `~/.config/poortwachter/config.toml` (`[ergo] aan`, default off;
-`[claude] reserve`, default on). The reviewer that would review now — the
-first one not skipped — is bold yellow; a skipped one is dim: the ones the
-poortwachter really skips now, switched off or not available (no row or
-`ERR`). A window at or above 100% does not dim: the poortwachter does not
-look at budgets yet. Reviewers
-after the active one are muted. Agents without a reviewer role (Z.ai) have
-no number.
+A superscript in the last cell of the agent column (`¹`, `²`, `⁴`, `³`) shows the
+poortwachter's reviewer order: Ergo ¹ → Codex ² → Z.ai ⁴ → Claude ³ (Z.ai,
+the newest, got 4; the others kept their numbers). It is read from
+`~/.config/poortwachter/config.toml` (`[ergo] aan`, default off; `[zai] aan`,
+default off, and Z.ai has no number while off; `[claude] reserve`, default on).
+Since 2026-12-03 the poortwachter takes, per review, the
+first reviewer that is switched on, available and within budget, so the marks
+follow that rule exactly: the reviewer that would review now is bold yellow; a
+skipped one is dim — switched off, not available (no row or `ERR`), or out of
+budget; reviewers after the active one are muted.
+
+The budget rule lives in `agentstatus/budget.py` (thresholds in `[budget]` of
+the poortwachter's config): figures known and at most 15 minutes old; 5-hour
+use below 85%; weekly use at most the elapsed share of the week plus 10
+points; Z.ai also at most 70% of its week (the rest is for Hermes); Ergo, from
+its own $20 monthly budget, also below $20 in the calendar month (its rolling
+week counts as fully elapsed). `agent-status-tui --keuze` prints the same as
+JSON for the poortwachter, which calls it at the start of every review.
+
+Who reviewed last and why (`15:12 Codex – Ergo 5u-budget op`) is shown muted
+after the title, from the last line of the poortwachter's
+`~/.local/state/poortwachter/codex-claude/uitslagen.jsonl`; the 62x7 pane has
+no spare line, so the text is cut at the width.
 
 ### Z.ai (GLM Coding Plan)
 
@@ -256,7 +269,9 @@ The screen is cleared once at start, not on every redraw, so tmux
 `AGENT_STATUS_CODEX_HOME`, `AGENT_STATUS_CLAUDE_HOME`, `AGENT_STATUS_CLAUDE_JSON`,
 `AGENT_STATUS_CLAUDE_PROJECTS`, `AGENT_STATUS_OMARCHY_CACHE`,
 `AGENT_STATUS_ZAI` (`0` switches Z.ai off), `AGENT_STATUS_ERGO_USAGE` (the Ergo
-usage log), `AGENT_STATUS_POORTWACHTER_CONFIG` (the reviewer order).
+usage log), `AGENT_STATUS_POORTWACHTER_CONFIG` (the reviewer order and the
+budget thresholds), `AGENT_STATUS_POORTWACHTER_UITSLAGEN` (the poortwachter's
+verdicts, for who reviewed last).
 
 `AGENT_STATUS_CLAUDE_JSON` and `AGENT_STATUS_OMARCHY_CACHE` are also honoured
 by keepalive's own post-ping Claude observation

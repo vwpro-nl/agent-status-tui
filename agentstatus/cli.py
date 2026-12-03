@@ -18,6 +18,7 @@ erased below it, and the frame is cut to the pane's height beforehand.
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import signal
 import sys
@@ -28,6 +29,8 @@ from .env import Env
 from .model import CSI, RESET
 from .poll import collect
 from .render import render_frame
+from .budget import age_seconds, limits
+from .reviewers import choice, last_review
 
 
 AUTOWRAP_OFF = CSI + "?7l"
@@ -48,12 +51,36 @@ def paint(frame: str) -> str:
     return "".join(out)
 
 
-def _build_frame(agents, now, interval, next_refresh_at) -> str:
+def _build_frame(agents, now, interval, next_refresh_at, review=None) -> str:
     size = shutil.get_terminal_size((80, 24))
     return render_frame(
         agents, now, interval, next_refresh_at,
-        max(1, size.columns), max(1, size.lines),
+        max(1, size.columns), max(1, size.lines), review,
     )
+
+
+def _keuze(env: Env) -> int:
+    """``--keuze``: the poortwachter's reviewer choice as one JSON object on
+    stdout, from the same rows as the dashboard: per reviewer in the order
+    whether it is on, within budget, why not, and the figures behind it."""
+    now = time.time()
+    statuses = collect(env, now, None)
+    by_key = {s.key: s for s in statuses}
+
+    def window(w):
+        if w is None:
+            return None
+        return {"procent": w.used_percent, "reset": w.resets_at, "minuten": w.nominal_minutes}
+
+    out = []
+    for c in choice(statuses, env, now):
+        s = by_key.get(c["key"])
+        c["vijf_uur"] = window(s.five_hour) if s else None
+        c["week"] = window(s.weekly) if s else None
+        c["leeftijd_s"] = age_seconds(s) if s else None
+        out.append(c)
+    sys.stdout.write(json.dumps({"tijd": now, "limieten": limits(env), "reviewers": out}) + "\n")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -73,11 +100,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--once", action="store_true", help="render once and exit")
     parser.add_argument(
+        "--keuze", action="store_true",
+        help="print the poortwachter's reviewer choice (budget per reviewer) as JSON and exit",
+    )
+    parser.add_argument(
         "--interval", type=float, default=60, help="data refresh interval in seconds"
     )
     args = parser.parse_args(effective_argv)
 
     env = Env.resolve()
+    if args.keuze:
+        return _keuze(env)
     interactive = sys.stdout.isatty() and not args.once
     interval = max(1.0, args.interval)
 
@@ -95,12 +128,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         now = time.time()
         agents = collect(env, now, None)
+        review = last_review(env)
         previous = {s.key: s for s in agents}
         next_refresh_at = now + interval
 
         while running:
             now = time.time()
-            frame = _build_frame(agents, now, args.interval, next_refresh_at)
+            frame = _build_frame(agents, now, args.interval, next_refresh_at, review)
             if interactive:
                 sys.stdout.write(paint(frame))
             else:
@@ -117,6 +151,7 @@ def main(argv: list[str] | None = None) -> int:
             if running and time.time() >= next_refresh_at:
                 now = time.time()
                 agents = collect(env, now, previous)
+                review = last_review(env)
                 previous = {s.key: s for s in agents} or previous
                 next_refresh_at = now + interval
     finally:

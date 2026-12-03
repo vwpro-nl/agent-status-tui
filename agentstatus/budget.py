@@ -1,0 +1,124 @@
+"""The poortwachter's budget rule: may a reviewer review now, judged by its row.
+
+The poortwachter (the code-review gate) asks its reviewers in the order of
+``reviewers.ORDER`` and takes, per review, the first one that is switched on,
+available *and* within budget. This module is the one place that rule lives:
+the dashboard dims a reviewer's superscript with it, and the poortwachter asks
+for it through ``agent-status-tui --keuze`` (the same rows, so the same
+figures as the dashboard).
+
+Within budget means, with the thresholds of the ``[budget]`` section of the
+poortwachter's ``config.toml`` (defaults in :data:`DEFAULTS`):
+
+* figures known and fresh: a row that is missing, in error, or older than
+  ``max_leeftijd_min`` minutes (a cached row) is "out", as is a window
+  without a percentage;
+* 5-hour use below ``vijf_uur_max`` percent;
+* weekly use not above the pace: used% <= the elapsed share of the week +
+  ``week_marge``. A rolling window without a reset instant (Ergo's) counts
+  as fully elapsed, so its pace is 100%;
+* Z.ai: also weekly use at most ``zai_week_max`` percent (the rest is kept
+  for Hermes);
+* Ergo: its windows are shares of its own monthly budget (see
+  ``adapters/ergo.py``), and besides that the spend of the calendar month
+  stays below ``ergo_maand_usd`` dollars.
+
+Read-only: the config file is parsed with ``tomllib``; a missing or broken
+file or value means the defaults.
+"""
+
+from __future__ import annotations
+
+import time
+
+from .env import Env
+from .model import WEEK_MINUTES, AgentStatus
+
+DEFAULTS = {
+    "vijf_uur_max": 85.0,      # percent: 5-hour use must stay below this
+    "week_marge": 10.0,        # percentage points above the week's pace
+    "zai_week_max": 70.0,      # percent of the week for Z.ai; the rest is Hermes's
+    "ergo_maand_usd": 20.0,    # dollars per calendar month for Ergo
+    "max_leeftijd_min": 15.0,  # minutes: older figures count as unknown
+}
+
+NAMES = {"ergo": "Ergo", "codex": "Codex", "zai": "Z.ai", "claude": "Claude"}
+
+
+def limits(env: Env) -> dict[str, float]:
+    """The thresholds: ``[budget]`` of the poortwachter's config over the defaults."""
+    out = dict(DEFAULTS)
+    path = env.poortwachter_config
+    if path is None:
+        return out
+    try:
+        import tomllib
+
+        with open(path, "rb") as stream:
+            section = tomllib.load(stream).get("budget")
+    except (OSError, ValueError):
+        return out
+    if isinstance(section, dict):
+        for key in DEFAULTS:
+            value = section.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+                out[key] = float(value)
+    return out
+
+
+def age_seconds(status: AgentStatus) -> float | None:
+    """How old the row's figures are; a live row is fresh."""
+    if status.freshness_kind == "live":
+        return 0.0
+    if status.freshness_kind in ("cache", "activity"):
+        return status.source_age
+    return None
+
+
+def week_elapsed_percent(window, now: float) -> float | None:
+    """The elapsed share of the weekly window, 0..100; a rolling window
+    (no reset instant, a fixed label) counts as fully elapsed."""
+    if window.resets_at is None:
+        return 100.0 if window.reset_label else None
+    minutes = window.nominal_minutes or WEEK_MINUTES
+    left = max(0.0, window.resets_at - now)
+    return min(100.0, max(0.0, 100.0 * (1 - left / (minutes * 60))))
+
+
+def month_spend(env: Env, now: float) -> float:
+    """Ergo's dollars in the calendar month of ``now`` (local time)."""
+    from .adapters import ergo
+
+    t = time.localtime(now)
+    start = time.mktime((t.tm_year, t.tm_mon, 1, 0, 0, 0, 0, 0, -1))
+    return sum(cost for tijd, cost in ergo.read_entries(env) if start <= tijd <= now)
+
+
+def check(key: str, status: AgentStatus | None, env: Env, now: float,
+          lim: dict[str, float] | None = None) -> tuple[bool, str]:
+    """``(within budget, short reason)``; the reason is empty when within."""
+    lim = lim or limits(env)
+    if status is None:
+        return False, "geen cijfers"
+    if status.availability == "error":
+        return False, "cijfers niet leesbaar"
+    age = age_seconds(status)
+    if age is None:
+        return False, "cijfers onbekend"
+    if age > lim["max_leeftijd_min"] * 60:
+        return False, f"cijfers ouder dan {lim['max_leeftijd_min']:g} min"
+    five, week = status.five_hour, status.weekly
+    if five is None or five.used_percent is None or week is None or week.used_percent is None:
+        return False, "cijfers onbekend"
+    if five.used_percent >= lim["vijf_uur_max"]:
+        return False, "5u-budget op"
+    elapsed = week_elapsed_percent(week, now)
+    if elapsed is None:
+        return False, "weektempo onbekend"
+    if week.used_percent > elapsed + lim["week_marge"]:
+        return False, "week boven tempo"
+    if key == "zai" and week.used_percent > lim["zai_week_max"]:
+        return False, f"week boven {lim['zai_week_max']:g}% (reserve Hermes)"
+    if key == "ergo" and month_spend(env, now) >= lim["ergo_maand_usd"]:
+        return False, "maandbudget op"
+    return True, ""

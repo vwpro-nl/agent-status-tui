@@ -152,6 +152,7 @@ class AgentStatus:
     detail: str | None = None        # short note / error text (not drawn)
     reviewer_rank: int | None = None   # place in the poortwachter's reviewer order (1 = first)
     reviewer_state: str | None = None  # "active" (would review now) | "skipped" | "standby"
+    reviewer_reason: str | None = None  # why skipped, short ("5u-budget op", "uit")
 
 
 # --- compact age --------------------------------------------------------------

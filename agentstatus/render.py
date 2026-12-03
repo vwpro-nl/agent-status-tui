@@ -319,7 +319,11 @@ def render(
     interval: float,
     next_refresh_at: float,
     width: int,
+    review: str | None = None,
 ) -> str:
+    """``review``: who reviewed last and why (``15:12 Z.ai – Ergo 5u-budget
+    op``), shown muted after the title, cut at the width: the 62x7 pane has
+    no spare line for it."""
     content_w = max(16, width)
 
     if content_w >= FULL_MIN:
@@ -355,8 +359,13 @@ def render(
     # own width; the full-tier footer is left-aligned to the 5h-meter column
     # (compact/narrow tiers centre it). All measured on visible text so the
     # ANSI does not shift the layout.
+    title = BOLD + CYAN + TITLE + RESET
+    if review:
+        title += "  " + MUTED + review + RESET
+    else:
+        title = _center(title, centre_w)
     lines = [
-        _center(BOLD + CYAN + TITLE + RESET, centre_w),
+        title,
         *body,
         MUTED + footer + RESET,
     ]
@@ -370,12 +379,13 @@ def render_frame(
     next_refresh_at: float,
     width: int,
     height: int,
+    review: str | None = None,
 ) -> str:
     """Render within the real terminal rectangle with one-cell side margins."""
     if width < 3 or height < 1:
         return ""
     inner_width = width - 2
-    lines = render(agents, now, interval, next_refresh_at, inner_width).splitlines()
+    lines = render(agents, now, interval, next_refresh_at, inner_width, review).splitlines()
     if len(lines) > height:
         if height == 1:
             lines = [BOLD + CYAN + TITLE + RESET]

@@ -1,16 +1,19 @@
 """The poortwachter's reviewer order, for the superscript before the 5h meter.
 
 The poortwachter (the code-review gate) asks its reviewers in a fixed order:
-1 Ergo, 2 Codex, 3 Claude (the reserve). Its config file,
-``~/.config/poortwachter/config.toml``, switches two of them: ``[ergo] aan``
-(default off) and ``[claude] reserve`` (default on). Codex cannot be switched
-off there.
+1 Ergo, 2 Codex, 4 Z.ai, 3 Claude, i.e. Ergo -> Codex -> Z.ai -> Claude (the
+superscripts keep the numbers Ergo, Codex and Claude already had; Z.ai, the
+newest, is 4). Its config file, ``~/.config/poortwachter/config.toml``,
+switches three of them: ``[ergo] aan`` (default off), ``[zai] aan``
+(default off) and ``[claude] reserve`` (default on). Codex cannot be
+switched off there.
 
 A reviewer is *skipped* when the poortwachter really skips it now: switched
-off in the config, or its row is missing or in error. A window at or above
-100% does not skip it: the poortwachter does not look at budgets yet. The first reviewer in the order that is not
-skipped is *active*: the one that would review now. Reviewers after it are on
-*standby*. Agents without a reviewer role (Z.ai) get no rank.
+off in the config, its row missing or in error, or out of budget by the rule
+in ``budget.py`` (since the dynamic choice of 2026-12-03: the
+poortwachter takes the first reviewer that is on, available and within
+budget). The first reviewer in the order that is not skipped is *active*:
+the one that would review now. Reviewers after it are on *standby*.
 
 Read-only: the config file is parsed with ``tomllib``; a missing or broken
 file means the poortwachter's own defaults.
@@ -20,11 +23,15 @@ from __future__ import annotations
 
 import dataclasses
 
+import time
+
+from . import budget
 from .env import Env
 from .model import AgentStatus
 
-ORDER = ("ergo", "codex", "claude")
-DEFAULT_SWITCHES = {"ergo": False, "codex": True, "claude": True}
+ORDER = ("ergo", "codex", "zai", "claude")
+RANKS = {"ergo": 1, "codex": 2, "claude": 3, "zai": 4}
+DEFAULT_SWITCHES = {"ergo": False, "codex": True, "zai": False, "claude": True}
 
 
 def switches(env: Env) -> dict[str, bool]:
@@ -42,38 +49,82 @@ def switches(env: Env) -> dict[str, bool]:
         return on
     ergo = conf.get("ergo") if isinstance(conf.get("ergo"), dict) else {}
     claude = conf.get("claude") if isinstance(conf.get("claude"), dict) else {}
+    zai = conf.get("zai") if isinstance(conf.get("zai"), dict) else {}
     on["ergo"] = ergo.get("aan", False) is True
+    on["zai"] = zai.get("aan", False) is True
     on["claude"] = claude.get("reserve", True) is not False
     return on
 
 
-def annotate(statuses: list[AgentStatus], env: Env) -> list[AgentStatus]:
-    """The same rows with ``reviewer_rank`` / ``reviewer_state`` filled in."""
+def choice(statuses: list[AgentStatus], env: Env, now: float | None = None) -> list[dict]:
+    """Per reviewer in the order: switched on, within budget, and why not.
+
+    ``[{"key", "naam", "rang", "aan", "budget", "reden", "staat"}, …]``; the
+    reason is short (``"5u-budget op"``) and empty when the reviewer can
+    review. This is what ``agent-status-tui --keuze`` prints for the
+    poortwachter."""
+    now = time.time() if now is None else now
     on = switches(env)
+    lim = budget.limits(env)
     by_key = {s.key: s for s in statuses}
-    states: dict[str, str] = {}
-    active_found = False
+    out, active_found = [], False
     for key in ORDER:
-        status = by_key.get(key)
-        skipped = (
-            not on.get(key, True)
-            or status is None
-            or status.availability == "error"
-        )
-        if skipped:
-            states[key] = "skipped"
+        within, why = budget.check(key, by_key.get(key), env, now, lim)
+        if not on.get(key, True):
+            state, why = "skipped", "uit"
+        elif not within:
+            state = "skipped"
         elif not active_found:
-            states[key] = "active"
-            active_found = True
+            state, active_found = "active", True
         else:
-            states[key] = "standby"
+            state = "standby"
+        out.append({"key": key, "naam": budget.NAMES[key], "rang": RANKS[key], "aan": on.get(key, True),
+                    "budget": within, "reden": why, "staat": state})
+    return out
+
+
+def annotate(statuses: list[AgentStatus], env: Env, now: float | None = None) -> list[AgentStatus]:
+    """The same rows with ``reviewer_rank`` / ``reviewer_state`` / ``reviewer_reason`` filled in."""
+    states = {c["key"]: c for c in choice(statuses, env, now)}
     out = []
     for status in statuses:
-        if status.key in states:
+        c = states.get(status.key)
+        if c is not None and (c["aan"] or c["key"] != "zai"):     # Z.ai gets its 4 once it takes part
             status = dataclasses.replace(
-                status,
-                reviewer_rank=ORDER.index(status.key) + 1,
-                reviewer_state=states[status.key],
+                status, reviewer_rank=c["rang"], reviewer_state=c["staat"], reviewer_reason=c["reden"] or None,
             )
         out.append(status)
     return out
+
+
+def last_review(env: Env) -> str | None:
+    """Who reviewed last and why, for the title line: ``15:12 Z.ai – Ergo
+    5u-budget op``. From the last line of the poortwachter's uitslagen.jsonl
+    (its ``keuze`` text; an older line without one: the reviewer's name);
+    ``None`` without a review. Only printable text is kept."""
+    path = env.poortwachter_verdicts
+    if path is None:
+        return None
+    try:
+        with open(path, "rb") as stream:
+            stream.seek(0, 2)
+            size = stream.tell()
+            stream.seek(max(0, size - 65536))
+            data = stream.read()
+    except OSError:
+        return None
+    import json
+
+    for raw in reversed(data.split(b"\n")):
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or not isinstance(entry.get("tijd"), (int, float)):
+            continue
+        text = entry.get("keuze_tekst") or entry.get("beoordeeld_door") or entry.get("uitslag")
+        if not isinstance(text, str) or not text:
+            continue
+        text = "".join(c for c in text if c.isprintable())[:120]
+        return f"{time.strftime('%H:%M', time.localtime(entry['tijd']))} {text}"
+    return None

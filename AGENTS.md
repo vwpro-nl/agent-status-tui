@@ -18,9 +18,12 @@ rate-limit evidence, and renders one row per agent in a shared table.
   `/api/coding/paas/v4/chat/completions` (`glm-5.3-flash`, prompt `OK`,
   `max_tokens` 1, `reasoning_effort` low; no system prompt, no tools, no
   streaming). There is no other network access anywhere in the project.
+  `agent-status-tui --keuze` (one process per poortwachter review) polls
+  the adapters once, so it makes that same quota `GET` once per review.
 - Ergo has no network access at all: its row comes from the local usage log
-  `~/.local/state/ergo-gebruik.jsonl`, and the reviewer order from the
-  poortwachter's `~/.config/poortwachter/config.toml`; both are only read.
+  `~/.local/state/ergo-gebruik.jsonl`, the reviewer order and budget
+  thresholds from the poortwachter's `~/.config/poortwachter/config.toml`,
+  and who reviewed last from its `uitslagen.jsonl`; all three are only read.
 - `~/.codex/auth.json` and `~/.claude/.credentials.json` are never opened.
   The Z.ai API key is read from the GNOME keyring (`secret-tool lookup
   service z-ai key api`) only at the moment of a request, placed only in the
@@ -51,6 +54,7 @@ agentstatus/
   env.py                  env-overridable filesystem locations
   adapters/               one module per provider (codex, claude, zai, ergo) -- the dashboard
   reviewers.py            the poortwachter's reviewer order (read-only TOML) for the row marks
+  budget.py               the poortwachter's budget rule per reviewer (dims the mark; --keuze)
   doctor.py               read-only diagnostics for the keepalive component
   keepalive/              standalone pinger + chronological event history (see below)
 tests/                    stdlib unittest; fixtures build throwaway temp homes
