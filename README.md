@@ -83,9 +83,8 @@ every refresh). No network access.
 
 ### Reviewer order
 
-A superscript in the last cell of the agent column (`¹`, `²`, `⁴`, `³`) shows the
-poortwachter's reviewer order: Ergo ¹ → Codex ² → Z.ai ⁴ → Claude ³ (Z.ai,
-the newest, got 4; the others kept their numbers). It is read from
+A superscript in the last cell of the agent column (`¹`, `²`, `³`, `⁴`) shows the
+poortwachter's reviewer order: Ergo ¹ → Codex ² → Z.ai ³ → Claude ⁴. It is read from
 `~/.config/poortwachter/config.toml` (`[ergo] aan`, default off; `[zai] aan`,
 default off, and Z.ai has no number while off; `[claude] reserve`, default on).
 Since 2026-12-03 the poortwachter takes, per review, the
@@ -97,9 +96,11 @@ budget; reviewers after the active one are muted.
 The budget rule lives in `agentstatus/budget.py` (thresholds in `[budget]` of
 the poortwachter's config): figures known and at most 15 minutes old; 5-hour
 use below 85%; weekly use at most the elapsed share of the week plus 10
-points; Z.ai also at most 70% of its week (the rest is for Hermes); Ergo, from
-its own $20 monthly budget, also below $20 in the calendar month (its rolling
-week counts as fully elapsed). `agent-status-tui --keuze` prints the same as
+points; Z.ai also at most 70% of its week (the rest is for Hermes). Ergo is
+judged only by its own dollars from `ergo-gebruik.jsonl`: below $20 in the
+calendar month and below $2 in the calendar day (`ergo_maand_usd`,
+`ergo_dag_usd`); its 5h/week bars stay on the dashboard as information but do
+not decide the skipping. `agent-status-tui --keuze` prints the same as
 JSON for the poortwachter, which calls it at the start of every review.
 
 Who reviewed last and why (`15:12 Codex – Ergo 5u-budget op`) is shown muted

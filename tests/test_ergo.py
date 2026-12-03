@@ -106,32 +106,39 @@ class ReviewerOrderTests(unittest.TestCase):
     def test_ergo_on_is_first_and_active(self):
         self.conf.write_text("[ergo]\naan = true\n[claude]\nreserve = true\n")
         self.assertEqual(self.states(), {"ergo": (1, "active"), "codex": (2, "standby"),
-                                         "claude": (3, "standby"), "zai": (None, None)})
+                                         "claude": (4, "standby"), "zai": (None, None)})
 
     def test_ergo_off_by_default_then_codex(self):
         self.conf.write_text("[codex]\nmodel = \"x\"\n")
         self.assertEqual(self.states()["ergo"], (1, "skipped"))
         self.assertEqual(self.states()["codex"], (2, "active"))
 
-    def test_zai_gets_4_once_on_and_comes_before_claude(self):
+    def test_zai_gets_3_once_on_and_comes_before_claude_4(self):
         self.conf.write_text("[zai]\naan = true\n")
         rows = [row("codex", "CODEX", 90, 40), row("claude", "CLAUDE", 10, 20), row("zai", "Z.AI", 5, 5)]
-        self.assertEqual(self.states(rows), {"codex": (2, "skipped"), "zai": (4, "active"), "claude": (3, "standby")})
+        self.assertEqual(self.states(rows), {"codex": (2, "skipped"), "zai": (3, "active"), "claude": (4, "standby")})
 
     def test_out_of_budget_and_error_are_skipped(self):
         self.conf.write_text("[ergo]\naan = true\n")
-        rows = [row("ergo", "ERGO", 120, 20), row("codex", "CODEX", 30, 40),
+        rows = [row("ergo", "ERGO", 30, 20), row("codex", "CODEX", 90, 40),
                 row("claude", "CLAUDE", availability="error")]
-        self.assertEqual(self.states(rows), {"ergo": (1, "skipped"), "codex": (2, "active"),
-                                             "claude": (3, "skipped")})
+        self.assertEqual(self.states(rows), {"ergo": (1, "active"), "codex": (2, "skipped"),
+                                             "claude": (4, "skipped")})
         marked = {s.key: s.reviewer_reason for s in reviewers.annotate(rows, self.env, NOW)}
-        self.assertEqual(marked["ergo"], "5u-budget op")
-        self.assertIsNone(marked["codex"])
+        self.assertIsNone(marked["ergo"])
+        self.assertEqual(marked["codex"], "5u-budget op")
+        self.assertEqual(marked["claude"], "cijfers niet leesbaar")
+
+    def test_ergo_over_its_5h_window_still_reviews(self):
+        # Ergo's 5h/week bars are information only: only its dollars decide
+        self.conf.write_text("[ergo]\naan = true\n")
+        rows = [row("ergo", "ERGO", 143, 400), row("codex", "CODEX", 30, 40)]
+        self.assertEqual(self.states(rows), {"ergo": (1, "active"), "codex": (2, "standby")})
 
     def test_reserve_off_and_missing_row(self):
         self.conf.write_text("[ergo]\naan = true\n[claude]\nreserve = false\n")
         rows = [row("claude", "CLAUDE", 1, 1), row("codex", "CODEX", 10, 1)]
-        self.assertEqual(self.states(rows), {"codex": (2, "active"), "claude": (3, "skipped")})
+        self.assertEqual(self.states(rows), {"codex": (2, "active"), "claude": (4, "skipped")})
 
     def test_choice_names_every_reviewer_in_order_with_its_reason(self):
         self.conf.write_text("[ergo]\naan = true\n")
@@ -168,8 +175,8 @@ def wrow(key, five, week, week_left_h=84.0, kind="live", age=0.0, availability="
 
 
 class BudgetRuleTests(unittest.TestCase):
-    """The rule with simulated figures: 5h < 85%, week <= elapsed + 10, Z.ai week <= 70, Ergo month < $20,
-    figures known and at most 15 minutes old."""
+    """The rule with simulated figures: 5h < 85%, week <= elapsed + 10, Z.ai week <= 70, figures known
+    and at most 15 minutes old; Ergo only month < $20 and day < $2."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -210,30 +217,56 @@ class BudgetRuleTests(unittest.TestCase):
                          (False, "cijfers ouder dan 15 min"))
         self.assertEqual(self.check("claude", wrow("claude", 1, 1, kind="none", age=None)), (False, "cijfers onbekend"))
 
-    def test_ergo_rolling_windows_and_month(self):
-        rolling = lambda five, week: AgentStatus(
+    def rolling(self, five, week, kind="live", age=0.0):
+        return AgentStatus(
             key="ergo", display_name="ERGO", five_hour=Window(five, None, None, reset_label="1/14"),
-            weekly=Window(week, None, None, reset_label="1/461"), freshness_kind="live", source_age=0.0,
+            weekly=Window(week, None, None, reset_label="1/461"), freshness_kind=kind, source_age=age,
             last_activity=NOW, availability="ok")
-        self.assertEqual(self.check("ergo", rolling(143, 4)), (False, "5u-budget op"))
-        self.assertEqual(self.check("ergo", rolling(10, 110)), (True, ""))       # rolling: the pace is 100%
-        self.assertEqual(self.check("ergo", rolling(10, 111)), (False, "week boven tempo"))
+
+    def spend(self, *entries):
+        """Ergo's log with ``(dollars, time)`` lines ($1 = 1M input tokens)."""
+        self.log.write_text("".join(json.dumps({"invoer": round(usd * 1_000_000), "cache": 0, "uitvoer": 0,
+                                                "tijd": tijd}) + "\n" for usd, tijd in entries))
+
+    def test_ergo_windows_do_not_decide(self):
+        # far over its 5h and week windows, old or unknown window figures: only its dollars count
+        self.assertEqual(self.check("ergo", self.rolling(143, 4)), (True, ""))
+        self.assertEqual(self.check("ergo", self.rolling(10, 400)), (True, ""))
+        self.assertEqual(self.check("ergo", self.rolling(None, None, kind="cache", age=3600)), (True, ""))
+        self.assertEqual(self.check("ergo", None), (False, "geen cijfers"))
+
+    def test_ergo_month_below_20(self):
         t = time.localtime(NOW)
         month_start = time.mktime((t.tm_year, t.tm_mon, 1, 0, 0, 0, 0, 0, -1))
-        # $20.10 this month, plus $50 the month before (not counted)
-        self.log.write_text(json.dumps({"invoer": 20_100_000, "cache": 0, "uitvoer": 0, "tijd": NOW - 60}) + "\n"
-                            + json.dumps({"invoer": 50_000_000, "cache": 0, "uitvoer": 0, "tijd": month_start - 60}) + "\n")
-        self.assertAlmostEqual(budget.month_spend(self.env, NOW), 20.1)
-        self.assertEqual(self.check("ergo", rolling(10, 10)), (False, "maandbudget op"))
+        day_start = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+        self.assertGreater(day_start - month_start, 86400)       # NOW is not on the 1st
+        # $19.90 earlier this month, $50 the month before (not counted)
+        self.spend((19.9, month_start + 60), (50, month_start - 60))
+        self.assertAlmostEqual(budget.month_spend(self.env, NOW), 19.9)
+        self.assertEqual(self.check("ergo", self.rolling(10, 10)), (True, ""))
+        self.spend((19.9, month_start + 60), (0.2, NOW - 60))
+        self.assertEqual(self.check("ergo", self.rolling(10, 10)), (False, "maandbudget op"))
+
+    def test_ergo_day_below_2(self):
+        t = time.localtime(NOW)
+        day_start = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+        # $1.90 today, $5 yesterday (not counted for the day)
+        self.spend((1.9, day_start + 1), (5, day_start - 60))
+        self.assertAlmostEqual(budget.day_spend(self.env, NOW), 1.9)
+        self.assertEqual(self.check("ergo", self.rolling(10, 10)), (True, ""))
+        self.spend((1.9, day_start + 1), (0.1, NOW - 1))
+        self.assertEqual(self.check("ergo", self.rolling(10, 10)), (False, "dagbudget op"))
 
     def test_thresholds_from_the_config(self):
         self.conf.write_text("[budget]\nvijf_uur_max = 50\nweek_marge = 0\nzai_week_max = 40\n"
-                             "max_leeftijd_min = 1\nergo_maand_usd = 5\n")
+                             "max_leeftijd_min = 1\nergo_maand_usd = 5\nergo_dag_usd = 0.5\n")
         self.assertEqual(budget.limits(self.env)["vijf_uur_max"], 50.0)
         self.assertEqual(self.check("codex", wrow("codex", 50, 1)), (False, "5u-budget op"))
         self.assertEqual(self.check("codex", wrow("codex", 1, 51)), (False, "week boven tempo"))
         self.assertEqual(self.check("zai", wrow("zai", 1, 41, week_left_h=1)), (False, "week boven 40% (reserve Hermes)"))
         self.assertEqual(self.check("claude", wrow("claude", 1, 1, kind="cache", age=120)), (False, "cijfers ouder dan 1 min"))
+        self.spend((0.5, NOW - 1))
+        self.assertEqual(self.check("ergo", self.rolling(1, 1)), (False, "dagbudget op"))
         self.conf.write_text("[budget]\nvijf_uur_max = \"veel\"\nweek_marge = -5\n")
         self.assertEqual(budget.limits(self.env), budget.DEFAULTS)
 
@@ -267,23 +300,23 @@ class RenderTests(unittest.TestCase):
     def rows(self):
         base = [row("ergo", "ERGO", 50, 20), row("codex", "CODEX", 30, 40),
                 row("claude", "CLAUDE", 10, 20), row("zai", "Z.AI", 5, 5)]
-        marks = {"ergo": (1, "active"), "codex": (2, "standby"), "claude": (3, "skipped")}
+        marks = {"ergo": (1, "active"), "codex": (2, "standby"), "zai": (3, "standby"), "claude": (4, "skipped")}
         return [dataclasses.replace(s, reviewer_rank=marks[s.key][0], reviewer_state=marks[s.key][1])
                 if s.key in marks else s for s in base]
 
     def test_superscript_in_the_last_name_cell_meter_column_unchanged(self):
         lines = strip_ansi(render(self.rows(), NOW, 60, NOW + 30, 60)).splitlines()
-        body = {line.split()[0].rstrip("¹²³"): line for line in lines[2:6]}
+        body = {line.split()[0].rstrip("¹²³⁴"): line for line in lines[2:6]}
         self.assertEqual(body["ERGO"][:8], "ERGO   ¹")
         self.assertEqual(body["CODEX"][:8], "CODEX  ²")
-        self.assertEqual(body["CLAUDE"][:8], "CLAUDE ³")
-        self.assertEqual(body["Z.AI"][:8], "Z.AI    ")
+        self.assertEqual(body["Z.AI"][:8], "Z.AI   ³")
+        self.assertEqual(body["CLAUDE"][:8], "CLAUDE ⁴")
         self.assertEqual(len({line[8] for line in body.values()}), 1)   # meters start in one column
 
     def test_active_is_bold_yellow_skipped_dim(self):
         out = render(self.rows(), NOW, 60, NOW + 30, 60)
         self.assertIn("\x1b[1m\x1b[38;5;221m¹", out)
-        self.assertIn("\x1b[2m", out.split("³")[0][-20:])
+        self.assertIn("\x1b[2m", out.split("⁴")[0][-20:])
 
     def test_last_review_after_the_title_cut_at_the_width(self):
         review = "15:12 Z.ai – Ergo 5u-budget op, Codex week boven tempo"

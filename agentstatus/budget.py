@@ -19,9 +19,11 @@ poortwachter's ``config.toml`` (defaults in :data:`DEFAULTS`):
   as fully elapsed, so its pace is 100%;
 * Z.ai: also weekly use at most ``zai_week_max`` percent (the rest is kept
   for Hermes);
-* Ergo: its windows are shares of its own monthly budget (see
-  ``adapters/ergo.py``), and besides that the spend of the calendar month
-  stays below ``ergo_maand_usd`` dollars.
+* Ergo: only its own dollars count, from ``ergo-gebruik.jsonl``: the spend
+  of the calendar month stays below ``ergo_maand_usd`` and that of the
+  calendar day below ``ergo_dag_usd`` (local time). Its 5h/week windows stay
+  on the dashboard as information but do not decide the skipping, and the
+  freshness rule does not apply (the log is read directly).
 
 Read-only: the config file is parsed with ``tomllib``; a missing or broken
 file or value means the defaults.
@@ -39,6 +41,7 @@ DEFAULTS = {
     "week_marge": 10.0,        # percentage points above the week's pace
     "zai_week_max": 70.0,      # percent of the week for Z.ai; the rest is Hermes's
     "ergo_maand_usd": 20.0,    # dollars per calendar month for Ergo
+    "ergo_dag_usd": 2.0,       # dollars per calendar day for Ergo
     "max_leeftijd_min": 15.0,  # minutes: older figures count as unknown
 }
 
@@ -85,13 +88,22 @@ def week_elapsed_percent(window, now: float) -> float | None:
     return min(100.0, max(0.0, 100.0 * (1 - left / (minutes * 60))))
 
 
-def month_spend(env: Env, now: float) -> float:
-    """Ergo's dollars in the calendar month of ``now`` (local time)."""
+def _spend_since(env: Env, start: float, now: float) -> float:
     from .adapters import ergo
 
-    t = time.localtime(now)
-    start = time.mktime((t.tm_year, t.tm_mon, 1, 0, 0, 0, 0, 0, -1))
     return sum(cost for tijd, cost in ergo.read_entries(env) if start <= tijd <= now)
+
+
+def month_spend(env: Env, now: float) -> float:
+    """Ergo's dollars in the calendar month of ``now`` (local time)."""
+    t = time.localtime(now)
+    return _spend_since(env, time.mktime((t.tm_year, t.tm_mon, 1, 0, 0, 0, 0, 0, -1)), now)
+
+
+def day_spend(env: Env, now: float) -> float:
+    """Ergo's dollars on the calendar day of ``now`` (local time)."""
+    t = time.localtime(now)
+    return _spend_since(env, time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1)), now)
 
 
 def check(key: str, status: AgentStatus | None, env: Env, now: float,
@@ -102,6 +114,12 @@ def check(key: str, status: AgentStatus | None, env: Env, now: float,
         return False, "geen cijfers"
     if status.availability == "error":
         return False, "cijfers niet leesbaar"
+    if key == "ergo":
+        if month_spend(env, now) >= lim["ergo_maand_usd"]:
+            return False, "maandbudget op"
+        if day_spend(env, now) >= lim["ergo_dag_usd"]:
+            return False, "dagbudget op"
+        return True, ""
     age = age_seconds(status)
     if age is None:
         return False, "cijfers onbekend"
@@ -119,6 +137,4 @@ def check(key: str, status: AgentStatus | None, env: Env, now: float,
         return False, "week boven tempo"
     if key == "zai" and week.used_percent > lim["zai_week_max"]:
         return False, f"week boven {lim['zai_week_max']:g}% (reserve Hermes)"
-    if key == "ergo" and month_spend(env, now) >= lim["ergo_maand_usd"]:
-        return False, "maandbudget op"
     return True, ""

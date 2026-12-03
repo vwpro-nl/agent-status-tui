@@ -1,11 +1,10 @@
 """The poortwachter's reviewer order, for the superscript before the 5h meter.
 
 The poortwachter (the code-review gate) asks its reviewers in a fixed order:
-1 Ergo, 2 Codex, 4 Z.ai, 3 Claude, i.e. Ergo -> Codex -> Z.ai -> Claude (the
-superscripts keep the numbers Ergo, Codex and Claude already had; Z.ai, the
-newest, is 4). Its config file, ``~/.config/poortwachter/config.toml``,
-switches three of them: ``[ergo] aan`` (default off), ``[zai] aan``
-(default off) and ``[claude] reserve`` (default on). Codex cannot be
+1 Ergo, 2 Codex, 3 Z.ai, 4 Claude: the superscripts follow that order. Its
+config file, ``~/.config/poortwachter/config.toml``, switches three of
+them: ``[ergo] aan`` (default off), ``[zai] aan`` (default off) and
+``[claude] reserve`` (default on). Codex cannot be
 switched off there.
 
 A reviewer is *skipped* when the poortwachter really skips it now: switched
@@ -30,7 +29,7 @@ from .env import Env
 from .model import AgentStatus
 
 ORDER = ("ergo", "codex", "zai", "claude")
-RANKS = {"ergo": 1, "codex": 2, "claude": 3, "zai": 4}
+RANKS = {"ergo": 1, "codex": 2, "zai": 3, "claude": 4}
 DEFAULT_SWITCHES = {"ergo": False, "codex": True, "zai": False, "claude": True}
 
 
@@ -89,7 +88,7 @@ def annotate(statuses: list[AgentStatus], env: Env, now: float | None = None) ->
     out = []
     for status in statuses:
         c = states.get(status.key)
-        if c is not None and (c["aan"] or c["key"] != "zai"):     # Z.ai gets its 4 once it takes part
+        if c is not None and (c["aan"] or c["key"] != "zai"):     # Z.ai gets its 3 once it takes part
             status = dataclasses.replace(
                 status, reviewer_rank=c["rang"], reviewer_state=c["staat"], reviewer_reason=c["reden"] or None,
             )
