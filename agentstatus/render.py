@@ -34,6 +34,7 @@ from .model import (
     ORANGE,
     RED,
     RESET,
+    YELLOW,
     AgentStatus,
     age_text,
     bar,
@@ -218,6 +219,31 @@ def _data_cell(status: AgentStatus) -> tuple[str, str]:
     return "--", MUTED
 
 
+SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+
+
+def _reviewer_mark(status: AgentStatus) -> str:
+    """The poortwachter rank as one superscript cell (`¹`), or a blank cell
+    for an agent without a reviewer role. The reviewer that would review now
+    is bold yellow, a skipped one (off, used up, not available) dim, one on
+    standby muted."""
+    rank = status.reviewer_rank
+    if not isinstance(rank, int) or not 0 <= rank <= 9:
+        return " "
+    mark = SUPERSCRIPTS[rank]
+    if status.reviewer_state == "active":
+        return BOLD + YELLOW + mark + RESET
+    if status.reviewer_state == "skipped":
+        return DIM + MUTED + mark + RESET
+    return MUTED + mark + RESET
+
+
+def _name_cell(status: AgentStatus, agent_w: int) -> str:
+    """The name column with the reviewer superscript in its last cell, so the
+    5h meter keeps its column."""
+    return status.display_name[:agent_w - 1].ljust(agent_w - 1) + _reviewer_mark(status)
+
+
 def _window_block(
     window,
     now: float,
@@ -261,7 +287,7 @@ def _render_table(
     for status in agents:
         dtext, dcolour = _data_cell(status)
         rows.append(
-            status.display_name[:agent_w].ljust(agent_w)
+            _name_cell(status, agent_w)
             + " "
             + _window_block(status.five_hour, now, first_bar_w, reset_w, gap)
             + " " * block_gap
@@ -282,7 +308,7 @@ def _render_text(agents, now):
         p5 = _pct_text(status.five_hour).rjust(4)
         pw = _pct_text(status.weekly).ljust(4)
         rows.append(
-            f"{status.display_name[:8]:<8} {p5}/{pw} " + dcolour + dtext + RESET
+            _name_cell(status, 8) + f" {p5}/{pw} " + dcolour + dtext + RESET
         )
     return header, rows
 

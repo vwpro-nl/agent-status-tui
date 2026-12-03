@@ -4,7 +4,10 @@ Every path is overridable through an environment variable so the test-suite
 (and manual debugging) never touches a real home directory.  This mirrors the
 ``CODEX_HOME`` / ``CLAUDE_STATUS_*`` override pattern the sibling tools use.
 Z.ai has no local files; ``AGENT_STATUS_ZAI=0`` switches its row (and its
-network calls) off.
+network calls) off. Ergo has no provider data at all: its row comes from the
+local usage log the poortwachter and opencode-ergo append to, and the
+reviewer order from the poortwachter's config file. ``None`` for either path
+(the test default) means "not there".
 """
 
 from __future__ import annotations
@@ -22,6 +25,8 @@ class Env:
     claude_projects: Path
     omarchy_claude_cache: Path
     zai_enabled: bool = True
+    ergo_usage: Path | None = None
+    poortwachter_config: Path | None = None
 
     @classmethod
     def resolve(cls) -> "Env":
@@ -45,4 +50,11 @@ class Env:
             ),
             zai_enabled=os.environ.get("AGENT_STATUS_ZAI", "").strip().lower()
             not in ("0", "off", "no", "false"),
+            ergo_usage=env_path(
+                "AGENT_STATUS_ERGO_USAGE", home / ".local/state/ergo-gebruik.jsonl"
+            ),
+            poortwachter_config=env_path(
+                "AGENT_STATUS_POORTWACHTER_CONFIG",
+                home / ".config/poortwachter/config.toml",
+            ),
         )

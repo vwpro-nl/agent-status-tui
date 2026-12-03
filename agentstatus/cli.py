@@ -7,6 +7,12 @@ Two clocks, exactly as in the sibling tools:
 * a ~60 second real data refresh that re-polls every provider.
 
 A heartbeat redraw never calls :func:`collect`.
+
+An interactive frame never scrolls the pane, even when it fills the last row:
+autowrap is off and the cursor hidden while the dashboard runs, every line is
+written at its own row from 1,1 (overwriting, then erased to the end of the
+line), nothing follows the last line (no line feed), the rest of the screen is
+erased below it, and the frame is cut to the pane's height beforehand.
 """
 
 from __future__ import annotations
@@ -24,11 +30,22 @@ from .poll import collect
 from .render import render_frame
 
 
-def _park_cursor(frame: str) -> str:
-    """Place the cursor after bottom-row content, clear of deferred wrap."""
-    rows = max(1, len(frame.splitlines()))
-    columns = max(1, shutil.get_terminal_size((80, 24)).columns - 1)
-    return f"{CSI}{rows};{columns}H"
+AUTOWRAP_OFF = CSI + "?7l"
+AUTOWRAP_ON = CSI + "?7h"
+CURSOR_HIDE = CSI + "?25l"
+CURSOR_SHOW = CSI + "?25h"
+
+
+def paint(frame: str) -> str:
+    """The escape sequence that draws ``frame`` in place, without a line feed:
+    each line at its own row from column 1, erased to the end of the line,
+    then everything below the last line erased."""
+    lines = frame.split("\n") if frame else []
+    out = [CSI + "H"]
+    for row, line in enumerate(lines, start=1):
+        out.append(f"{CSI}{row};1H{line}{RESET}{CSI}K")
+    out.append(CSI + "J" if lines else CSI + "2J")
+    return "".join(out)
 
 
 def _build_frame(agents, now, interval, next_refresh_at) -> str:
@@ -74,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, stop)
 
     if interactive:
-        sys.stdout.write(CSI + "?25l")
+        sys.stdout.write(CURSOR_HIDE + AUTOWRAP_OFF + CSI + "2J")
     try:
         now = time.time()
         agents = collect(env, now, None)
@@ -85,12 +102,9 @@ def main(argv: list[str] | None = None) -> int:
             now = time.time()
             frame = _build_frame(agents, now, args.interval, next_refresh_at)
             if interactive:
-                sys.stdout.write(CSI + "2J" + CSI + "H")
-            sys.stdout.write(frame)
-            if interactive:
-                sys.stdout.write(_park_cursor(frame))
-            if not interactive:
-                sys.stdout.write("\n")
+                sys.stdout.write(paint(frame))
+            else:
+                sys.stdout.write(frame + "\n")
             sys.stdout.flush()
 
             if args.once or not interactive:
@@ -107,6 +121,6 @@ def main(argv: list[str] | None = None) -> int:
                 next_refresh_at = now + interval
     finally:
         if interactive:
-            sys.stdout.write(RESET + CSI + "?25h")
+            sys.stdout.write(RESET + AUTOWRAP_ON + CURSOR_SHOW)
             sys.stdout.flush()
     return 0

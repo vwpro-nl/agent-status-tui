@@ -16,6 +16,7 @@ import dataclasses
 from .adapters import ADAPTERS
 from .env import Env
 from .model import AgentStatus
+from .reviewers import annotate
 
 HIDE_AFTER_SECONDS = 30 * 24 * 60 * 60
 
@@ -62,6 +63,7 @@ def collect(
                 status = _error_status(module, detection, str(exc))
         statuses.append(status)
 
+    statuses = annotate(statuses, env)
     visible = [s for s in statuses if not _should_hide(s, now)]
     visible.sort(
         key=lambda s: (s.last_activity is not None, s.last_activity or 0.0),

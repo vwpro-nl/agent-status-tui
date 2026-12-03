@@ -64,6 +64,35 @@ disturbed.
 | **Codex** | `codex app-server --stdio` rate limits, else the newest local session rollout's last `token_count` | yes | session rollout mtimes + `~/.codex/history.jsonl` + `state_5.sqlite` `threads.updated_at` |
 | **Claude** | Omarchy `agent-usage/claude-limits.json`, else `~/.claude.json` `cachedUsageUtilization` | no | newest `~/.claude/projects/**` transcript mtime + `~/.claude/history.jsonl` |
 | **Z.ai** | `GET https://api.z.ai/api/monitor/usage/quota/limit` (5h + weekly windows), key from the GNOME keyring | yes, at most every 5 min | none (no local evidence; the row sorts after the others) |
+| **Ergo** | `~/.local/state/ergo-gebruik.jsonl` (one line per poortwachter review and per `opencode-ergo` call): spend against a budget | yes, every refresh | the newest line's time |
+
+### Ergo (Amazon Ergo on Bedrock)
+
+Ergo is pay per token and has no quota surface, so its row is a spending
+meter. Each usage line carries `invoer` (input tokens, cached included),
+`cache` (cached input), `uitvoer` (output, reasoning included) and `tijd`.
+Cost: $1 per million uncached input, $0.03 per million cached input, $3 per
+million output. The monthly budget of $20 is 100%; the **5h** column is the
+spend of the last 5 hours against 20 × 5 / 730, the **week** column the spend
+of the last 7 days against 20 × 7 / 30.4. Both windows roll, so there is no
+reset instant: the reset column shows the money in whole cents, spent/budget
+(`16/14` for 5h, `61/461` for the week), cut at the column width (the column
+never widens), and the meter has no elapsed marker; a share above 100% is
+shown as it is. The data column is `LIVE` (the file is read on
+every refresh). No network access.
+
+### Reviewer order
+
+A superscript in the last cell of the agent column (`¹`, `²`, `³`) shows the
+poortwachter's reviewer order: 1 Ergo, 2 Codex, 3 Claude (the reserve). It is
+read from `~/.config/poortwachter/config.toml` (`[ergo] aan`, default off;
+`[claude] reserve`, default on). The reviewer that would review now — the
+first one not skipped — is bold yellow; a skipped one is dim: the ones the
+poortwachter really skips now, switched off or not available (no row or
+`ERR`). A window at or above 100% does not dim: the poortwachter does not
+look at budgets yet. Reviewers
+after the active one are muted. Agents without a reviewer role (Z.ai) have
+no number.
 
 ### Z.ai (GLM Coding Plan)
 
@@ -213,15 +242,21 @@ Below 37 terminal columns (35 content columns), the display drops to a bar-less
 with the footer, and dimensions too small even for the two side margins produce
 an empty frame. Rows are clipped rather than wrapped.
 
-Interactive repainting writes no trailing newline. While the cursor is hidden,
-it is explicitly parked on the final visible row one column inside the right
-edge, avoiding deferred wrap and scroll at exactly 62×7.
+Interactive repainting never scrolls the pane, also when the frame fills the
+last row (five agents in a 62×7 pane): autowrap is off and the cursor hidden
+while the dashboard runs (both restored on exit); every line is written at
+its own row from 1,1, overwriting and erased to the end of the line; nothing
+follows the last line (no line feed); the screen below it is erased; and a
+frame taller than the pane is cut beforehand (rows dropped, footer kept).
+The screen is cleared once at start, not on every redraw, so tmux
+(`scroll-on-clear`) does not push a copy of each frame into its history.
 
 ## Environment overrides (testing / debugging)
 
 `AGENT_STATUS_CODEX_HOME`, `AGENT_STATUS_CLAUDE_HOME`, `AGENT_STATUS_CLAUDE_JSON`,
 `AGENT_STATUS_CLAUDE_PROJECTS`, `AGENT_STATUS_OMARCHY_CACHE`,
-`AGENT_STATUS_ZAI` (`0` switches Z.ai off).
+`AGENT_STATUS_ZAI` (`0` switches Z.ai off), `AGENT_STATUS_ERGO_USAGE` (the Ergo
+usage log), `AGENT_STATUS_POORTWACHTER_CONFIG` (the reviewer order).
 
 `AGENT_STATUS_CLAUDE_JSON` and `AGENT_STATUS_OMARCHY_CACHE` are also honoured
 by keepalive's own post-ping Claude observation

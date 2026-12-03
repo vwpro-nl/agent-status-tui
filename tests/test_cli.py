@@ -11,14 +11,26 @@ from agentstatus import cli
 
 
 class CliTests(unittest.TestCase):
-    def test_cursor_is_parked_inside_exact_62_by_7_frame(self):
-        frame = "\n".join(" " * 62 for _ in range(7))
-        real_size = cli.shutil.get_terminal_size
-        cli.shutil.get_terminal_size = lambda fallback: os.terminal_size((62, 7))
-        try:
-            self.assertEqual(cli._park_cursor(frame), "\x1b[7;61H")
-        finally:
-            cli.shutil.get_terminal_size = real_size
+    def test_paint_fills_exact_62_by_7_without_a_line_feed(self):
+        frame = "\n".join(f"{i}" + " " * 61 for i in range(7))
+        out = cli.paint(frame)
+        # no line feed or carriage return anywhere: nothing can scroll the pane
+        self.assertNotIn("\n", out)
+        self.assertNotIn("\r", out)
+        # every line at its own row from column 1, erased to the end of the line
+        for row in range(1, 8):
+            self.assertIn(f"\x1b[{row};1H{row - 1}", out)
+        self.assertEqual(out.count("\x1b[K"), 7)
+        self.assertTrue(out.startswith("\x1b[H"))
+        self.assertTrue(out.endswith("\x1b[J"))
+
+    def test_interactive_run_turns_autowrap_off_and_restores_it(self):
+        import inspect
+        source = inspect.getsource(cli.main)
+        self.assertIn("CURSOR_HIDE + AUTOWRAP_OFF", source)
+        self.assertIn("AUTOWRAP_ON + CURSOR_SHOW", source)
+        self.assertEqual(cli.AUTOWRAP_OFF, "\x1b[?7l")
+        self.assertEqual(cli.AUTOWRAP_ON, "\x1b[?7h")
 
     def test_once_renders_a_single_frame_from_a_single_collect(self):
         calls = {"collect": 0}

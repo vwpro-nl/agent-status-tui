@@ -122,9 +122,10 @@ WINDOW_START_SLACK_SECONDS = 300
 class Window:
     """One rate-limit window.  ``None`` fields mean 'not known', never zero."""
 
-    used_percent: float | None      # 0..100
+    used_percent: float | None      # 0..100 (a budget share may exceed 100)
     resets_at: float | None         # epoch seconds
     nominal_minutes: int | None     # for the elapsed marker only
+    reset_label: str | None = None  # fixed reset text for a rolling window (no reset instant)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -149,6 +150,8 @@ class AgentStatus:
     last_activity: float | None      # epoch seconds; ordering key only
     availability: str                # "ok" | "no-capacity-data" | "stale" | "error"
     detail: str | None = None        # short note / error text (not drawn)
+    reviewer_rank: int | None = None   # place in the poortwachter's reviewer order (1 = first)
+    reviewer_state: str | None = None  # "active" (would review now) | "skipped" | "standby"
 
 
 # --- compact age --------------------------------------------------------------
@@ -210,6 +213,11 @@ def time_budget(window: Window | None, now: float) -> tuple[str, str, float | No
     """
     if window is None:
         return "--", MUTED, None
+
+    # A rolling window (e.g. Ergo's spend over the last 5 hours) has no reset
+    # instant: its fixed label stands in for the countdown, without a marker.
+    if window.reset_label:
+        return window.reset_label, MUTED, None
 
     used = window.used_percent
     resets_at = window.resets_at
