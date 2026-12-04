@@ -16,6 +16,20 @@ poortwachter takes the first reviewer that is on, available and within
 budget). The first reviewer in the order that is not skipped is *active*:
 the one that would review now. Reviewers after it are on *standby*.
 
+The order itself has two modes, ``[keuze] volgorde_modus`` in the same
+config (default ``"vast"``):
+
+* ``"vast"``: the fixed order above;
+* ``"rotatie"``: Ergo first, then Claude API, Codex and Z.ai in rotation --
+  the one that has gone longest without a review first (from the ``keuze``
+  of each line of the poortwachter's ``uitslagen.jsonl``; never reviewed
+  counts as longest; a tie keeps the fixed order) -- and Claude last. The
+  budget and switch rules are unchanged: who may not review is skipped.
+  ``rotatie_tot = "YYYY-MM-DD"`` ends it: after that local date the mode is
+  ``"vast"`` again.
+
+The superscripts follow the order in force.
+
 Read-only: the config file is parsed with ``tomllib``; a missing or broken
 file means the poortwachter's own defaults.
 """
@@ -32,21 +46,90 @@ from .model import AgentStatus
 
 ORDER = ("ergo", "claude_api", "codex", "zai", "claude")
 RANKS = {"ergo": 1, "claude_api": 2, "codex": 3, "zai": 4, "claude": 5}
+ROTATION = ("claude_api", "codex", "zai")      # in rotation after Ergo; Claude stays the last reserve
+MODES = ("vast", "rotatie")
 DEFAULT_SWITCHES = {"ergo": False, "claude_api": False, "codex": True, "zai": False, "claude": True}
+MAX_VERDICT_BYTES = 4_000_000
+
+
+def _config(env: Env) -> dict | None:
+    path = env.poortwachter_config
+    if path is None:
+        return None
+    try:
+        import tomllib
+
+        with open(path, "rb") as stream:
+            return tomllib.load(stream)
+    except (OSError, ValueError):
+        return None
+
+
+def mode(env: Env, now: float | None = None) -> dict:
+    """The order mode in force: ``{"modus", "ingesteld", "tot"}``. ``modus`` is
+    ``"vast"`` or ``"rotatie"``; ``ingesteld`` what the config says; ``tot``
+    the end date of the rotation (``None`` without one). An unknown mode, or
+    a rotation past its end date (local time), means ``"vast"``."""
+    now = time.time() if now is None else now
+    conf = _config(env) or {}
+    section = conf.get("keuze") if isinstance(conf.get("keuze"), dict) else {}
+    wanted = section.get("volgorde_modus", "vast")
+    wanted = wanted if wanted in MODES else "vast"
+    until = section.get("rotatie_tot")
+    if hasattr(until, "isoformat"):            # a TOML date
+        until = until.isoformat()
+    until = until if isinstance(until, str) and len(until) == 10 else None
+    active = wanted
+    if wanted == "rotatie" and until is not None and time.strftime("%Y-%m-%d", time.localtime(now)) > until:
+        active = "vast"
+    return {"modus": active, "ingesteld": wanted, "tot": until}
+
+
+def last_reviews(env: Env) -> dict[str, float]:
+    """``{key: time}`` of each reviewer's last review, from the ``keuze``
+    (``door``) of the poortwachter's ``uitslagen.jsonl``."""
+    path = env.poortwachter_verdicts
+    if path is None:
+        return {}
+    try:
+        with open(path, "rb") as stream:
+            stream.seek(0, 2)
+            size = stream.tell()
+            stream.seek(max(0, size - MAX_VERDICT_BYTES))
+            data = stream.read()
+    except OSError:
+        return {}
+    import json
+
+    out: dict[str, float] = {}
+    for raw in data.split(b"\n"):
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or not isinstance(entry.get("tijd"), (int, float)):
+            continue
+        keuze = entry.get("keuze")
+        who = keuze.get("door") if isinstance(keuze, dict) else None
+        if who in RANKS and entry["tijd"] > out.get(who, float("-inf")):
+            out[who] = float(entry["tijd"])
+    return out
+
+
+def order(env: Env, now: float | None = None) -> tuple[str, ...]:
+    """The reviewer order in force (see the module text)."""
+    if mode(env, now)["modus"] != "rotatie":
+        return ORDER
+    last = last_reviews(env)
+    turn = sorted(ROTATION, key=lambda k: (last.get(k, float("-inf")), ROTATION.index(k)))
+    return ("ergo", *turn, "claude")
 
 
 def switches(env: Env) -> dict[str, bool]:
     """Which reviewers are switched on in the poortwachter's config."""
     on = dict(DEFAULT_SWITCHES)
-    path = env.poortwachter_config
-    if path is None:
-        return on
-    try:
-        import tomllib
-
-        with open(path, "rb") as stream:
-            conf = tomllib.load(stream)
-    except (OSError, ValueError):
+    conf = _config(env)
+    if conf is None:
         return on
     ergo = conf.get("ergo") if isinstance(conf.get("ergo"), dict) else {}
     claude = conf.get("claude") if isinstance(conf.get("claude"), dict) else {}
@@ -71,7 +154,7 @@ def choice(statuses: list[AgentStatus], env: Env, now: float | None = None) -> l
     lim = budget.limits(env)
     by_key = {s.key: s for s in statuses}
     out, active_found = [], False
-    for key in ORDER:
+    for rank, key in enumerate(order(env, now), 1):
         within, why = budget.check(key, by_key.get(key), env, now, lim)
         if not on.get(key, True):
             state, why = "skipped", "uit"
@@ -81,7 +164,7 @@ def choice(statuses: list[AgentStatus], env: Env, now: float | None = None) -> l
             state, active_found = "active", True
         else:
             state = "standby"
-        out.append({"key": key, "naam": budget.NAMES[key], "rang": RANKS[key], "aan": on.get(key, True),
+        out.append({"key": key, "naam": budget.NAMES[key], "rang": rank, "aan": on.get(key, True),
                     "budget": within, "reden": why, "staat": state})
     return out
 

@@ -121,6 +121,15 @@ $90 in the credit cycle and below $5 in the calendar day
 (`claude_api_maand_usd`, `claude_api_dag_usd`). `agent-status-tui --keuze` prints the same as
 JSON for the poortwachter, which calls it at the start of every review.
 
+The order has two modes, `[keuze] volgorde_modus` in the poortwachter's
+config: `"vast"` (default, the order above) or `"rotatie"`: Ergo first, then
+Claude API, Codex and Z.ai by who has gone longest without a review (from the
+`keuze.door` of each line of `uitslagen.jsonl`; never counts as longest, a tie
+keeps the fixed order), Claude last. `rotatie_tot = "YYYY-MM-DD"` ends the
+rotation after that local date. `--keuze` adds `modus`, `rotatie_tot`,
+`volgorde`, `volgende` (who would review now) and `laatste_review`; the
+superscripts follow the order in force.
+
 Who reviewed last and why (`15:12 Codex – Ergo 5u-budget op`) is shown muted
 after the title, from the last line of the poortwachter's
 `~/.local/state/poortwachter/codex-claude/uitslagen.jsonl`; the 62x7 pane has

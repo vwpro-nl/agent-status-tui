@@ -31,6 +31,7 @@ from .poll import collect
 from .render import render_frame
 from . import claude_api
 from .budget import age_seconds, limits
+from . import reviewers
 from .reviewers import choice, last_review
 
 
@@ -63,7 +64,10 @@ def _build_frame(agents, now, interval, next_refresh_at, review=None) -> str:
 def _keuze(env: Env) -> int:
     """``--keuze``: the poortwachter's reviewer choice as one JSON object on
     stdout, from the same rows as the dashboard: per reviewer in the order
-    whether it is on, within budget, why not, and the figures behind it."""
+    whether it is on, within budget, why not, and the figures behind it;
+    plus the order mode in force (``modus``: vast or rotatie, ``rotatie_tot``),
+    the order (``volgorde``), who would review now (``volgende``) and each
+    reviewer's last review (``laatste_review``)."""
     now = time.time()
     statuses = collect(env, now, None)
     by_key = {s.key: s for s in statuses}
@@ -74,7 +78,8 @@ def _keuze(env: Env) -> int:
         return {"procent": w.used_percent, "reset": w.resets_at, "minuten": w.nominal_minutes}
 
     out = []
-    for c in choice(statuses, env, now):
+    chosen = choice(statuses, env, now)
+    for c in chosen:
         s = by_key.get(c["key"])
         c["vijf_uur"] = window(s.five_hour) if s else None
         c["week"] = window(s.weekly) if s else None
@@ -83,7 +88,15 @@ def _keuze(env: Env) -> int:
             c["cyclus_usd"] = round(claude_api.cycle_spend(env, now), 4)
             c["dag_usd"] = round(claude_api.day_spend(env, now), 4)
         out.append(c)
-    sys.stdout.write(json.dumps({"tijd": now, "limieten": limits(env), "reviewers": out}) + "\n")
+    m = reviewers.mode(env, now)
+    last = reviewers.last_reviews(env)
+    nxt = next((c["key"] for c in chosen if c["staat"] == "active"), None)
+    sys.stdout.write(json.dumps({
+        "tijd": now, "limieten": limits(env),
+        "modus": m["modus"], "modus_ingesteld": m["ingesteld"], "rotatie_tot": m["tot"],
+        "volgorde": [c["key"] for c in chosen], "volgende": nxt,
+        "laatste_review": {k: last.get(k) for k in reviewers.ORDER},
+        "reviewers": out}) + "\n")
     return 0
 
 

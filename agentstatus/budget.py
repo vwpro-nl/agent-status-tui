@@ -1,7 +1,7 @@
 """The poortwachter's budget rule: may a reviewer review now, judged by its row.
 
-The poortwachter (the code-review gate) asks its reviewers in the order of
-``reviewers.ORDER`` and takes, per review, the first one that is switched on,
+The poortwachter (the code-review gate) asks its reviewers in the order in
+force (``reviewers.order``: fixed or in rotation) and takes, per review, the first one that is switched on,
 available *and* within budget. This module is the one place that rule lives:
 the dashboard dims a reviewer's superscript with it, and the poortwachter asks
 for it through ``agent-status-tui --keuze`` (the same rows, so the same

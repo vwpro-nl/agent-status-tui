@@ -221,6 +221,66 @@ class ReviewerOrderTests(unittest.TestCase):
         self.assertNotIn("\x1b", text)
 
 
+class RotationTests(unittest.TestCase):
+    """[keuze] volgorde_modus: "vast" or "rotatie" (Ergo first, Claude API / Codex / Z.ai by longest
+    without a review, Claude last), ended by rotatie_tot."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.conf = Path(self.tmp.name) / "config.toml"
+        self.log = Path(self.tmp.name) / "uitslagen.jsonl"
+        self.env = dataclasses.replace(make_env(Path(self.tmp.name)), poortwachter_config=self.conf,
+                                       poortwachter_verdicts=self.log)
+        self.on = "[ergo]\naan = true\n[claude_api]\naan = true\n[zai]\naan = true\n"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def verdicts(self, *who_ago):
+        self.log.write_text("".join(json.dumps({"tijd": NOW - ago, "keuze": {"door": who}}) + "\n"
+                                    for who, ago in who_ago) + "kapot\n")
+
+    def test_default_and_unknown_mode_are_fixed(self):
+        self.conf.write_text(self.on)
+        self.assertEqual(reviewers.mode(self.env, NOW)["modus"], "vast")
+        self.assertEqual(reviewers.order(self.env, NOW), reviewers.ORDER)
+        self.conf.write_text(self.on + "[keuze]\nvolgorde_modus = \"willekeurig\"\n")
+        self.assertEqual(reviewers.order(self.env, NOW), reviewers.ORDER)
+
+    def test_rotation_never_reviewed_keeps_the_fixed_order(self):
+        self.conf.write_text(self.on + "[keuze]\nvolgorde_modus = \"rotatie\"\n")
+        self.assertEqual(reviewers.order(self.env, NOW), ("ergo", "claude_api", "codex", "zai", "claude"))
+
+    def test_rotation_longest_without_a_review_first(self):
+        self.conf.write_text(self.on + "[keuze]\nvolgorde_modus = \"rotatie\"\nrotatie_tot = \"2099-01-20\"\n")
+        self.verdicts(("claude_api", 300), ("codex", 600), ("zai", 60), ("claude_api", 30), ("ergo", 10))
+        self.assertEqual(reviewers.order(self.env, NOW), ("ergo", "codex", "zai", "claude_api", "claude"))
+        self.assertEqual(reviewers.last_reviews(self.env)["claude_api"], NOW - 30)
+        self.verdicts(("codex", 600), ("zai", 60))           # Claude API never: it is first
+        self.assertEqual(reviewers.order(self.env, NOW), ("ergo", "claude_api", "codex", "zai", "claude"))
+
+    def test_rotation_ranks_and_skips_who_may_not_review(self):
+        self.conf.write_text(self.on + "[keuze]\nvolgorde_modus = \"rotatie\"\n")
+        self.verdicts(("claude_api", 30), ("codex", 600), ("zai", 300))
+        rows = [row("ergo", "ERGO", 143, 4), row("codex", "CODEX", 90, 40), row("zai", "Z.AI", 5, 5),
+                row("claude", "CLAUDE", 1, 1)]
+        c = reviewers.choice(rows, self.env, NOW)
+        self.assertEqual([(x["key"], x["rang"], x["staat"]) for x in c],
+                         [("ergo", 1, "skipped"), ("codex", 2, "skipped"), ("zai", 3, "active"),
+                          ("claude_api", 4, "standby"), ("claude", 5, "standby")])
+
+    def test_rotation_ends_after_its_date(self):
+        until = time.strftime("%Y-%m-%d", time.localtime(NOW - 86400))
+        self.conf.write_text(self.on + f"[keuze]\nvolgorde_modus = \"rotatie\"\nrotatie_tot = \"{until}\"\n")
+        self.verdicts(("claude_api", 30))
+        m = reviewers.mode(self.env, NOW)
+        self.assertEqual((m["modus"], m["ingesteld"], m["tot"]), ("vast", "rotatie", until))
+        self.assertEqual(reviewers.order(self.env, NOW), reviewers.ORDER)
+        today = time.strftime("%Y-%m-%d", time.localtime(NOW))     # the end date itself still rotates
+        self.conf.write_text(self.on + f"[keuze]\nvolgorde_modus = \"rotatie\"\nrotatie_tot = {today}\n")
+        self.assertEqual(reviewers.mode(self.env, NOW)["modus"], "rotatie")
+
+
 def wrow(key, five, week, week_left_h=84.0, kind="live", age=0.0, availability="ok"):
     """A row with a weekly window that resets in ``week_left_h`` hours (84 h: half the week elapsed)."""
     return AgentStatus(
@@ -354,6 +414,34 @@ class KeuzeCommandTests(unittest.TestCase):
                           ("zai", False, "uit", "skipped"), ("claude", True, "", "active")])
         self.assertEqual(data["reviewers"][2]["vijf_uur"]["procent"], 90)
         self.assertEqual(data["limieten"]["vijf_uur_max"], 85.0)
+        self.assertEqual((data["modus"], data["rotatie_tot"], data["volgende"]), ("vast", None, "claude"))
+        self.assertEqual(data["volgorde"], ["ergo", "claude_api", "codex", "zai", "claude"])
+
+    def test_keuze_shows_the_rotation_and_who_is_next(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        from agentstatus import cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "config.toml"
+            conf.write_text("[ergo]\naan = true\n[claude_api]\naan = true\n[zai]\naan = true\n"
+                            "[keuze]\nvolgorde_modus = \"rotatie\"\nrotatie_tot = \"2099-01-20\"\n")
+            log = Path(tmp) / "uitslagen.jsonl"
+            log.write_text(json.dumps({"tijd": NOW - 10, "keuze": {"door": "claude_api"}}) + "\n"
+                           + json.dumps({"tijd": NOW - 500, "keuze": {"door": "zai"}}) + "\n")
+            env = dataclasses.replace(make_env(Path(tmp)), poortwachter_config=conf, poortwachter_verdicts=log)
+            rows = [wrow("codex", 10, 10), wrow("zai", 5, 5), wrow("claude", 1, 1)]
+            out = io.StringIO()
+            with mock.patch.object(cli, "collect", return_value=rows), mock.patch.object(cli.time, "time", return_value=NOW), \
+                    redirect_stdout(out):
+                self.assertEqual(cli._keuze(env), 0)
+        data = json.loads(out.getvalue())
+        self.assertEqual((data["modus"], data["rotatie_tot"]), ("rotatie", "2099-01-20"))
+        self.assertEqual(data["volgorde"], ["ergo", "codex", "zai", "claude_api", "claude"])
+        self.assertEqual(data["volgende"], "codex")                # Ergo has no figures; Codex never reviewed
+        self.assertEqual(data["laatste_review"]["claude_api"], NOW - 10)
 
 
 class RenderTests(unittest.TestCase):
