@@ -125,7 +125,7 @@ class Window:
     used_percent: float | None      # 0..100 (a budget share may exceed 100)
     resets_at: float | None         # epoch seconds
     nominal_minutes: int | None     # for the elapsed marker only
-    reset_label: str | None = None  # fixed reset text for a rolling window (no reset instant)
+    reset_label: str | None = None  # fixed text in place of the countdown (Ergo: spent/budget in cents)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -196,6 +196,18 @@ def format_reset(remaining_seconds: float) -> str:
 
 
 def time_budget(window: Window | None, now: float) -> tuple[str, str, float | None]:
+    """``_time_budget`` with a fixed ``reset_label`` (Ergo's spent/budget in
+    cents) in place of the countdown; the marker and pace colour stay when the
+    window has a reset instant, a label without one has neither."""
+    if window is not None and window.reset_label:
+        if not isinstance(window.resets_at, (int, float)):
+            return window.reset_label, MUTED, None
+        _, colour, elapsed = _time_budget(window, now)
+        return window.reset_label, colour, elapsed
+    return _time_budget(window, now)
+
+
+def _time_budget(window: Window | None, now: float) -> tuple[str, str, float | None]:
     """Return ``(reset_text, pace_colour, elapsed_percent)`` for a window.
 
     Ported from the sibling TUIs:
@@ -214,11 +226,6 @@ def time_budget(window: Window | None, now: float) -> tuple[str, str, float | No
     """
     if window is None:
         return "--", MUTED, None
-
-    # A rolling window (e.g. Ergo's spend over the last 5 hours) has no reset
-    # instant: its fixed label stands in for the countdown, without a marker.
-    if window.reset_label:
-        return window.reset_label, MUTED, None
 
     used = window.used_percent
     resets_at = window.resets_at

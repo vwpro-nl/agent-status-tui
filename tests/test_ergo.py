@@ -48,25 +48,65 @@ class ErgoAdapterTests(unittest.TestCase):
         cost = ergo.line_cost({"invoer": 1_000_000, "cache": 400_000, "uitvoer": 100_000})
         self.assertAlmostEqual(cost, 0.6 + 0.012 + 0.3)
 
-    def test_budgets(self):
-        self.assertAlmostEqual(ergo.FIVE_HOUR_BUDGET, 20 * 5 / 730)
-        self.assertAlmostEqual(ergo.WEEK_BUDGET, 20 * 7 / 30.4)
+    def test_budgets_from_the_config(self):
+        self.assertEqual(ergo.budgets(self.env), (0.28, 20 * 7 / 30.4))       # defaults
+        conf = Path(self.tmp.name) / "config.toml"
+        conf.write_text("[budget]\nergo_vijf_uur_usd = 0.5\nergo_maand_usd = 30.4\n")
+        env = dataclasses.replace(self.env, poortwachter_config=conf)
+        self.assertEqual(ergo.budgets(env), (0.5, 7.0))
 
-    def test_rolling_windows_as_budget_share(self):
+    def test_five_hour_window_starts_at_first_use_and_lasts_5h(self):
+        h = 3600
+        self.assertIsNone(ergo.five_hour_window([], NOW))
+        self.assertEqual(ergo.five_hour_window([NOW - 2 * h, NOW - h], NOW), NOW - 2 * h)
+        # a window that ended: nothing runs until the next use, which starts a new one
+        self.assertIsNone(ergo.five_hour_window([NOW - 6 * h], NOW))
+        self.assertEqual(ergo.five_hour_window([NOW - 11 * h, NOW - 4 * h, NOW - h], NOW), NOW - 4 * h)
+        # -4.5h falls in the window of -9h (until -4h), so -1h starts the next one
+        self.assertEqual(ergo.five_hour_window([NOW - 9 * h, NOW - 4.5 * h, NOW - h], NOW), NOW - h)
+        self.assertIsNone(ergo.five_hour_window([NOW + 60], NOW))              # the future does not count
+
+    def test_week_is_the_calendar_week_from_monday(self):
+        monday = ergo.week_start(NOW)
+        t = time.localtime(monday)
+        self.assertEqual((t.tm_wday, t.tm_hour, t.tm_min), (0, 0, 0))
+        self.assertTrue(monday <= NOW < monday + 8 * 86400)
+        self.assertEqual(ergo.week_start(monday), monday)
+        self.assertEqual(ergo.week_start(monday - 1), ergo.week_start(monday - 3 * 86400))
+
+    def test_windows_as_budget_share_with_reset_and_marker(self):
+        monday = ergo.week_start(NOW)
         self.write(
-            {"invoer": 100_000, "cache": 0, "uitvoer": 0, "tijd": NOW - 60},          # $0.10, both
-            {"invoer": 0, "cache": 0, "uitvoer": 100_000, "tijd": NOW - 6 * 3600},    # $0.30, week only
-            {"invoer": 9_000_000, "cache": 0, "uitvoer": 0, "tijd": NOW - 8 * 86400},  # too old
+            {"invoer": 100_000, "cache": 0, "uitvoer": 0, "tijd": NOW - 3600},          # $0.10: window start
+            {"invoer": 20_000, "cache": 0, "uitvoer": 0, "tijd": NOW - 60},             # $0.02
+            {"invoer": 0, "cache": 0, "uitvoer": 100_000, "tijd": monday + 1},          # $0.30, week only
+            {"invoer": 9_000_000, "cache": 0, "uitvoer": 0, "tijd": monday - 1},        # last week
         )
         status = ergo.poll(self.env, NOW)
-        self.assertAlmostEqual(status.five_hour.used_percent, 0.10 / ergo.FIVE_HOUR_BUDGET * 100)
-        self.assertAlmostEqual(status.weekly.used_percent, 0.40 / ergo.WEEK_BUDGET * 100)
-        self.assertEqual(status.five_hour.reset_label, "10/14")     # cents spent/budget
-        self.assertEqual(status.weekly.reset_label, "40/461")
+        five, week = status.five_hour, status.weekly
+        self.assertAlmostEqual(five.used_percent, 0.12 / 0.28 * 100)
+        self.assertEqual((five.resets_at, five.nominal_minutes), (NOW - 3600 + 5 * 3600, 300))
+        self.assertAlmostEqual(week.used_percent, 0.42 / (20 * 7 / 30.4) * 100)
+        self.assertEqual(week.resets_at, ergo.week_start(monday + 8 * 86400))
+        self.assertEqual(five.reset_label, "12/28")     # cents spent/budget
+        self.assertEqual(week.reset_label, "42/461")
         self.assertEqual(status.freshness_kind, "live")
         self.assertEqual(status.last_activity, NOW - 60)
+        # the reset column keeps the cents, the white marker shows the elapsed share
+        text, _, elapsed = time_budget(five, NOW)
+        self.assertEqual(text, "12/28")
+        self.assertAlmostEqual(elapsed, 20.0)
+        text, _, elapsed = time_budget(week, NOW)
+        self.assertEqual(text, "42/461")
+        self.assertAlmostEqual(elapsed, (NOW - monday) / (week.resets_at - monday) * 100, places=3)
 
-    def test_rolling_reset_label_has_no_marker(self):
+    def test_no_window_running_is_0_without_marker(self):
+        self.write({"invoer": 100_000, "cache": 0, "uitvoer": 0, "tijd": NOW - 6 * 3600})
+        five = ergo.poll(self.env, NOW).five_hour
+        self.assertEqual((five.used_percent, five.resets_at, five.reset_label), (0.0, None, "0/28"))
+        self.assertEqual(time_budget(five, NOW)[2], None)
+
+    def test_label_without_reset_has_no_marker(self):
         self.assertEqual(time_budget(Window(40.0, None, None, reset_label="16/14"), NOW),
                          ("16/14", time_budget(None, NOW)[1], None))
 
@@ -129,10 +169,11 @@ class ReviewerOrderTests(unittest.TestCase):
         self.assertEqual(marked["codex"], "5u-budget op")
         self.assertEqual(marked["claude"], "cijfers niet leesbaar")
 
-    def test_ergo_over_its_5h_window_still_reviews(self):
-        # Ergo's 5h/week bars are information only: only its dollars decide
+    def test_ergo_over_its_5h_window_is_skipped_its_week_is_not(self):
         self.conf.write_text("[ergo]\naan = true\n")
-        rows = [row("ergo", "ERGO", 143, 400), row("codex", "CODEX", 30, 40)]
+        rows = [row("ergo", "ERGO", 143, 4), row("codex", "CODEX", 30, 40)]
+        self.assertEqual(self.states(rows), {"ergo": (1, "skipped"), "codex": (2, "active")})
+        rows = [row("ergo", "ERGO", 10, 400), row("codex", "CODEX", 30, 40)]
         self.assertEqual(self.states(rows), {"ergo": (1, "active"), "codex": (2, "standby")})
 
     def test_reserve_off_and_missing_row(self):
@@ -176,7 +217,7 @@ def wrow(key, five, week, week_left_h=84.0, kind="live", age=0.0, availability="
 
 class BudgetRuleTests(unittest.TestCase):
     """The rule with simulated figures: 5h < 85%, week <= elapsed + 10, Z.ai week <= 70, figures known
-    and at most 15 minutes old; Ergo only month < $20 and day < $2."""
+    and at most 15 minutes old; Ergo only 5h < 85% of $0.28, day < $2 and month < $20."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -228,9 +269,10 @@ class BudgetRuleTests(unittest.TestCase):
         self.log.write_text("".join(json.dumps({"invoer": round(usd * 1_000_000), "cache": 0, "uitvoer": 0,
                                                 "tijd": tijd}) + "\n" for usd, tijd in entries))
 
-    def test_ergo_windows_do_not_decide(self):
-        # far over its 5h and week windows, old or unknown window figures: only its dollars count
-        self.assertEqual(self.check("ergo", self.rolling(143, 4)), (True, ""))
+    def test_ergo_5h_below_85_week_information_only(self):
+        # 5h counts like for the others (< 85% of its $0.28); the week does not, nor the age of the figures
+        self.assertEqual(self.check("ergo", self.rolling(84.9, 4)), (True, ""))
+        self.assertEqual(self.check("ergo", self.rolling(85, 4)), (False, "5u-budget op"))
         self.assertEqual(self.check("ergo", self.rolling(10, 400)), (True, ""))
         self.assertEqual(self.check("ergo", self.rolling(None, None, kind="cache", age=3600)), (True, ""))
         self.assertEqual(self.check("ergo", None), (False, "geen cijfers"))
@@ -341,9 +383,9 @@ class RenderTests(unittest.TestCase):
         self.assertIn("refresh in", strip_ansi(lines[-1]))
 
     def test_cents_label(self):
-        self.assertEqual(ergo.cents_label(0.16, ergo.FIVE_HOUR_BUDGET), "16/14")
-        self.assertEqual(ergo.cents_label(0.614, ergo.WEEK_BUDGET), "61/461")
-        self.assertEqual(ergo.cents_label(0.0, ergo.FIVE_HOUR_BUDGET), "0/14")
+        self.assertEqual(ergo.cents_label(0.16, 0.28), "16/28")
+        self.assertEqual(ergo.cents_label(0.614, 20 * 7 / 30.4), "61/461")
+        self.assertEqual(ergo.cents_label(0.0, 0.28), "0/28")
 
     def test_cents_cut_at_the_column_never_wider(self):
         ergo_row = AgentStatus(

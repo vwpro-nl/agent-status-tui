@@ -9,23 +9,27 @@ call), with the fields ``invoer`` (input tokens, cached ones included),
 included) and ``tijd`` (epoch seconds). Nothing is fetched over the network.
 
 Cost per line, in dollars per million tokens: uncached input 1, cached input
-0.03, output 3. The budget is $20 per month; the two windows are rolling
-shares of it:
+0.03, output 3. The budgets come from ``[budget]`` of the poortwachter's
+``config.toml`` (see ``budget.py``): ``ergo_vijf_uur_usd`` ($0.28) per
+5-hour window, the month ``ergo_maand_usd`` ($20) of which a week is
+7 / 30.4. The windows work like the other agents':
 
-* 5h: the spend of the last 5 hours against 20 x 5 / 730 (a month of 730 h);
-* week: the spend of the last 7 days against 20 x 7 / 30.4.
+* 5h: starts at the first use after the previous window ended and lasts
+  5 hours (a session window); without a window running the meter is 0%;
+* week: the calendar week, from Monday 00:00 local time.
 
-A rolling window has no reset instant, so the reset column shows the money
-instead, in whole cents: spent/budget (``16/14`` for 5h, ``61/461`` for the
-week); a text wider than the column is cut, the column never widens. The
-meter has no elapsed marker. A share
-above 100% is shown as it is (the meter is full). The data column is LIVE:
-the file is read on every refresh.
+So the white elapsed marker shows the elapsed share of each window. The reset
+column shows the money instead of the countdown, in whole cents:
+spent/budget (``12/28`` for 5h, ``61/461`` for the week); a text wider than
+the column is cut, the column never widens. A share above 100% is shown as
+it is (the meter is full). The data column is LIVE: the file is read on
+every refresh.
 """
 
 from __future__ import annotations
 
 import json
+import time
 
 from ..env import Env
 from ..model import AgentStatus, Detection, Window
@@ -36,11 +40,7 @@ DISPLAY_NAME = "ERGO"
 PRICE_INPUT = 1.00          # $ per million uncached input tokens
 PRICE_CACHE = 0.03          # $ per million cached input tokens
 PRICE_OUTPUT = 3.00         # $ per million output tokens
-MONTH_BUDGET = 20.0         # $ per month = 100%
-FIVE_HOUR_BUDGET = MONTH_BUDGET * 5 / 730
-WEEK_BUDGET = MONTH_BUDGET * 7 / 30.4
 FIVE_HOUR_SECONDS = 5 * 3600
-WEEK_SECONDS = 7 * 86400
 MAX_BYTES = 4_000_000       # read at most the last 4 MB of the log
 
 
@@ -99,19 +99,59 @@ def detect(env: Env) -> Detection:
     return Detection(installed=present, ever_used=bool(entries), last_activity=last)
 
 
+def five_hour_window(times: list[float], now: float) -> float | None:
+    """Start of the 5-hour window running at ``now``, or ``None``: a window
+    starts at the first use after the previous one ended."""
+    start = None
+    for t in sorted(t for t in times if t <= now):
+        if start is None or t >= start + FIVE_HOUR_SECONDS:
+            start = t
+    if start is None or now >= start + FIVE_HOUR_SECONDS:
+        return None
+    return start
+
+
+def week_start(now: float) -> float:
+    """Monday 00:00 local time of the calendar week of ``now``."""
+    t = time.localtime(now)
+    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday - t.tm_wday, 0, 0, 0, 0, 0, -1))
+
+
+def budgets(env: Env) -> tuple[float, float]:
+    """``(5h, week)`` budgets in dollars from the poortwachter's ``[budget]``."""
+    from ..budget import limits
+
+    lim = limits(env)
+    return lim["ergo_vijf_uur_usd"], lim["ergo_maand_usd"] * 7 / 30.4
+
+
+def _share(spend: float, budget: float) -> float:
+    return spend / budget * 100 if budget > 0 else (0.0 if spend == 0 else 100.0)
+
+
 def poll(env: Env, now: float) -> AgentStatus:
     entries = read_entries(env)
-    spend_5h = sum(c for t, c in entries if now - FIVE_HOUR_SECONDS < t <= now)
-    spend_week = sum(c for t, c in entries if now - WEEK_SECONDS < t <= now)
+    five_budget, week_budget = budgets(env)
+    start = five_hour_window([t for t, _ in entries], now)
+    if start is None:
+        spend_5h, five_reset = 0.0, None
+    else:
+        spend_5h = sum(c for t, c in entries if start <= t <= now)
+        five_reset = start + FIVE_HOUR_SECONDS
+    monday = week_start(now)
+    next_monday = week_start(monday + 8 * 86400)
+    spend_week = sum(c for t, c in entries if monday <= t <= now)
     last = max((t for t, _ in entries), default=None)
     return AgentStatus(
         key=KEY,
         display_name=DISPLAY_NAME,
-        five_hour=Window(spend_5h / FIVE_HOUR_BUDGET * 100, None, None, reset_label=cents_label(spend_5h, FIVE_HOUR_BUDGET)),
-        weekly=Window(spend_week / WEEK_BUDGET * 100, None, None, reset_label=cents_label(spend_week, WEEK_BUDGET)),
+        five_hour=Window(_share(spend_5h, five_budget), five_reset, 300 if five_reset else None,
+                         reset_label=cents_label(spend_5h, five_budget)),
+        weekly=Window(_share(spend_week, week_budget), next_monday, round((next_monday - monday) / 60),
+                      reset_label=cents_label(spend_week, week_budget)),
         freshness_kind="live",
         source_age=0.0,
         last_activity=last,
         availability="ok",
-        detail=f"${spend_week:.2f} in 7 days",
+        detail=f"${spend_week:.2f} this week",
     )
