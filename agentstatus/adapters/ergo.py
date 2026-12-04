@@ -5,11 +5,12 @@ row is a spending meter built from one local file,
 ``~/.local/state/ergo-gebruik.jsonl``: one JSON line per use, appended by the
 poortwachter (one line per Ergo review) and by ``opencode-ergo`` (one line per
 call), with the fields ``invoer`` (input tokens, cached ones included),
-``cache`` (cached input tokens), ``uitvoer`` (output tokens, reasoning
+``cache`` (cached input tokens read), ``cache_schrijf`` (input tokens written to
+the cache; optional, absent in older lines), ``uitvoer`` (output tokens, reasoning
 included) and ``tijd`` (epoch seconds). Nothing is fetched over the network.
 
 Cost per line, in dollars per million tokens: uncached input 1, cached input
-0.03, output 3. The budgets are fixed and indicative, from ``[budget]`` of
+0.03, input written to the cache 1.25, output 3. The budgets are fixed and indicative, from ``[budget]`` of
 the poortwachter's ``config.toml`` (see ``budget.py``): ``ergo_vijf_uur_usd``
 ($0.35) per 5-hour window and ``ergo_week_usd`` ($4.60) per week. The
 windows work like the other agents':
@@ -39,7 +40,8 @@ KEY = "ergo"
 DISPLAY_NAME = "ERGO"
 
 PRICE_INPUT = 1.00          # $ per million uncached input tokens
-PRICE_CACHE = 0.03          # $ per million cached input tokens
+PRICE_CACHE = 0.03          # $ per million cached input tokens (read)
+PRICE_CACHE_WRITE = 1.25    # $ per million input tokens written to the cache
 PRICE_OUTPUT = 3.00         # $ per million output tokens
 FIVE_HOUR_SECONDS = 5 * 3600
 MAX_BYTES = 4_000_000       # read at most the last 4 MB of the log
@@ -52,10 +54,12 @@ def _count(value) -> int:
 def line_cost(entry: dict) -> float:
     """Dollars of one usage line; malformed fields count as 0."""
     invoer = _count(entry.get("invoer"))
-    cache = _count(entry.get("cache"))
+    cache = min(_count(entry.get("cache")), invoer)
+    write = min(_count(entry.get("cache_schrijf")), invoer - cache)
     uitvoer = _count(entry.get("uitvoer"))
-    uncached = max(0, invoer - cache)
-    return (uncached * PRICE_INPUT + cache * PRICE_CACHE + uitvoer * PRICE_OUTPUT) / 1_000_000
+    uncached = invoer - cache - write
+    return (uncached * PRICE_INPUT + cache * PRICE_CACHE + write * PRICE_CACHE_WRITE
+            + uitvoer * PRICE_OUTPUT) / 1_000_000
 
 
 def read_entries(env: Env) -> list[tuple[float, float]]:

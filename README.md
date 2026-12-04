@@ -71,8 +71,9 @@ disturbed.
 Ergo is pay per token and has no quota surface, so its row is a spending
 meter. Each usage line carries `invoer` (input tokens, cached included),
 `cache` (cached input), `uitvoer` (output, reasoning included) and `tijd`.
-Cost: $1 per million uncached input, $0.03 per million cached input, $3 per
-million output. The budgets are fixed and indicative (`[budget]` of the
+Cost: $1 per million uncached input, $0.03 per million cached input, $1.25
+per million input written to the cache (`cache_schrijf`), $3 per million
+output. The budgets are fixed and indicative (`[budget]` of the
 poortwachter's `config.toml`): `ergo_vijf_uur_usd` ($0.35) per 5-hour window
 and `ergo_week_usd` ($4.60) per week. The windows work like the other
 agents': the **5h** window starts at the first use after the previous one

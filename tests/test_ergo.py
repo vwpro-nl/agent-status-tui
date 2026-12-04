@@ -48,6 +48,14 @@ class ErgoAdapterTests(unittest.TestCase):
         cost = ergo.line_cost({"invoer": 1_000_000, "cache": 400_000, "uitvoer": 100_000})
         self.assertAlmostEqual(cost, 0.6 + 0.012 + 0.3)
 
+    def test_cache_writes_cost_1_25(self):
+        # 1M input: 200k read from the cache, 500k written to it, 300k plain; no output
+        cost = ergo.line_cost({"invoer": 1_000_000, "cache": 200_000, "cache_schrijf": 500_000, "uitvoer": 0})
+        self.assertAlmostEqual(cost, 0.3 + 0.2 * 0.03 + 0.5 * 1.25)
+        # nonsense never counts more than the input
+        cost = ergo.line_cost({"invoer": 100, "cache": 80, "cache_schrijf": 900, "uitvoer": 0})
+        self.assertAlmostEqual(cost, (80 * 0.03 + 20 * 1.25) / 1_000_000)
+
     def test_budgets_from_the_config(self):
         self.assertEqual(ergo.budgets(self.env), (0.35, 4.60))                 # fixed defaults
         conf = Path(self.tmp.name) / "config.toml"
