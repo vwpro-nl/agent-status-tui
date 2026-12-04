@@ -9,10 +9,9 @@ call), with the fields ``invoer`` (input tokens, cached ones included),
 included) and ``tijd`` (epoch seconds). Nothing is fetched over the network.
 
 Cost per line, in dollars per million tokens: uncached input 1, cached input
-0.03, output 3. The budgets follow the calendar month, from ``[budget]`` of
-the poortwachter's ``config.toml`` (see ``budget.py``): 5h = month
-(``ergo_maand_usd``, $20) / days in the month / ``ergo_werkuren`` (12) x 5,
-week = month / days in the month x 7 (December: $0.269 and $4.52). The
+0.03, output 3. The budgets are fixed and indicative, from ``[budget]`` of
+the poortwachter's ``config.toml`` (see ``budget.py``): ``ergo_vijf_uur_usd``
+($0.35) per 5-hour window and ``ergo_week_usd`` ($4.60) per week. The
 windows work like the other agents':
 
 * 5h: starts at the first use after the previous window ended and lasts
@@ -21,8 +20,8 @@ windows work like the other agents':
 
 So the white elapsed marker shows the elapsed share of each window. The reset
 column shows the money instead of the countdown: 5h in whole cents
-spent/budget (``4/27``), the week in cents too (``33/452``) or, when that does
-not fit the column, in dollars with one decimal (``0,3/4,5``). Nothing is cut:
+spent/budget (``4/35``), the week in cents too (``33/460``) or, when that does
+not fit the column, in dollars with one decimal (``0,3/4,6``). Nothing is cut:
 the renderer widens the reset column for a label that still does not fit. A
 share above 100% is shown as it is (the meter is full). The data column is
 LIVE: the file is read on every refresh.
@@ -30,7 +29,6 @@ LIVE: the file is read on every refresh.
 
 from __future__ import annotations
 
-import calendar
 import json
 import time
 
@@ -91,7 +89,7 @@ def read_entries(env: Env) -> list[tuple[float, float]]:
 
 
 def cents_label(spend: float, budget: float) -> str:
-    """``spent/budget`` in whole cents, e.g. ``4/27``."""
+    """``spent/budget`` in whole cents, e.g. ``4/35``."""
     return f"{round(spend * 100)}/{round(budget * 100)}"
 
 
@@ -125,17 +123,12 @@ def week_start(now: float) -> float:
     return time.mktime((t.tm_year, t.tm_mon, t.tm_mday - t.tm_wday, 0, 0, 0, 0, 0, -1))
 
 
-def budgets(env: Env, now: float) -> tuple[float, float]:
-    """``(5h, week)`` budgets in dollars for the calendar month of ``now``:
-    month / days / working hours x 5 and month / days x 7."""
-    from ..budget import DEFAULTS, limits
+def budgets(env: Env) -> tuple[float, float]:
+    """``(5h, week)`` budgets in dollars: fixed, from the poortwachter's ``[budget]``."""
+    from ..budget import limits
 
     lim = limits(env)
-    t = time.localtime(now)
-    days = calendar.monthrange(t.tm_year, t.tm_mon)[1]
-    hours = lim["ergo_werkuren"] if lim["ergo_werkuren"] > 0 else DEFAULTS["ergo_werkuren"]
-    per_day = lim["ergo_maand_usd"] / days
-    return per_day / hours * 5, per_day * 7
+    return lim["ergo_vijf_uur_usd"], lim["ergo_week_usd"]
 
 
 def _share(spend: float, budget: float) -> float:
@@ -144,7 +137,7 @@ def _share(spend: float, budget: float) -> float:
 
 def poll(env: Env, now: float) -> AgentStatus:
     entries = read_entries(env)
-    five_budget, week_budget = budgets(env, now)
+    five_budget, week_budget = budgets(env)
     start = five_hour_window([t for t, _ in entries], now)
     if start is None:
         spend_5h, five_reset = 0.0, None
