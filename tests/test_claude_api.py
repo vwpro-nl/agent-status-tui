@@ -16,7 +16,7 @@ from _fixtures import make_env, strip_ansi  # noqa: E402
 
 from agentstatus import budget, claude_api, reviewers  # noqa: E402
 from agentstatus.model import AgentStatus, Window  # noqa: E402
-from agentstatus.render import render, render_frame, visible_len  # noqa: E402
+from agentstatus.render import render_frame  # noqa: E402
 
 NOW = dt.datetime(2026, 12, 4, 12, 0).timestamp()      # local time
 
@@ -43,10 +43,6 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(claude_api.cycle_start(ts(2027, 2, 28, 1)), ts(2027, 2, 28))
         self.assertEqual(claude_api.cycle_start(ts(2027, 2, 27)), ts(2027, 1, 30))
         self.assertEqual(claude_api.cycle_start(ts(2027, 1, 10)), ts(2026, 12, 30))
-
-    def test_label_in_whole_dollars(self):
-        self.assertEqual(claude_api.label(0.04, 90), "API 0/90")
-        self.assertEqual(claude_api.label(4.6, 90), "API 5/90")
 
 
 class BudgetTests(unittest.TestCase):
@@ -82,7 +78,7 @@ class BudgetTests(unittest.TestCase):
         self.conf.write_text("[budget]\nclaude_api_maand_usd = 100\nclaude_api_dag_usd = 1\n")
         self.assertEqual(budget.check("claude_api", None, self.env, NOW), (True, ""))
 
-    def test_second_in_the_order_and_on_the_claude_row(self):
+    def test_second_in_the_order_not_drawn_on_the_claude_row(self):
         self.conf.write_text("[claude_api]\naan = true\n")
         self.write({"tijd": ts(2026, 12, 1, 8), "kosten_usd": 4.2})
         rows = [row("codex", "CODEX", 30, 10), row("claude", "CLAUDE", 10, 20)]
@@ -91,46 +87,30 @@ class BudgetTests(unittest.TestCase):
                          [("ergo", 1, "skipped"), ("claude_api", 2, "active"), ("codex", 3, "standby"),
                           ("zai", 4, "skipped"), ("claude", 5, "standby")])
         marked = {s.key: s for s in reviewers.annotate(rows, self.env, NOW)}
-        self.assertEqual((marked["claude"].side_label, marked["claude"].side_rank, marked["claude"].side_state),
-                         ("API 4/90", 2, "active"))
-        self.assertIsNone(marked["codex"].side_label)
-
-    def test_off_by_default_no_side_column(self):
-        self.write({"tijd": ts(2026, 12, 1, 8), "kosten_usd": 4.2})
-        rows = [row("claude", "CLAUDE", 10, 20)]
-        self.assertIsNone(reviewers.annotate(rows, self.env, NOW)[0].side_label)
-        self.assertEqual(reviewers.choice(rows, self.env, NOW)[1]["reden"], "uit")
-
-
-class SideColumnRenderTests(unittest.TestCase):
-    def rows(self, side=True):
-        base = [row("claude", "CLAUDE", 10, 20), row("codex", "CODEX", 30, 40),
-                row("ergo", "ERGO", 50, 20), row("zai", "Z.AI", 5, 5)]
-        if side:
-            base[0] = dataclasses.replace(base[0], reviewer_rank=5, reviewer_state="standby",
-                                          side_label="API 0/90", side_rank=2, side_state="active")
-        return base
-
-    def test_62x7_pane_keeps_seven_lines_and_shows_the_label(self):
-        frame = render_frame(self.rows(), NOW, 60, NOW + 30, 62, 7)
-        lines = strip_ansi(frame).splitlines()
-        self.assertEqual(len(lines), 7)
-        self.assertTrue(all(visible_len(x) == 62 for x in lines))
-        claude = next(x for x in lines if "CLAUDE" in x)
-        self.assertIn("²API 0/90", claude)
-        self.assertNotIn("…", claude)
-        codex = next(x for x in lines if "CODEX" in x)
-        self.assertEqual(codex.index("LIVE"), claude.index("LIVE"))   # the data column stays in place
-
-    def test_no_side_label_no_extra_column(self):
-        plain = strip_ansi(render(self.rows(False), NOW, 60, NOW + 30, 60))
+        self.assertEqual((marked["claude"].reviewer_rank, marked["claude"].reviewer_state), (5, "standby"))
+        plain = strip_ansi(render_frame(list(marked.values()), NOW, 60, NOW + 30, 62, 7))
         self.assertNotIn("API", plain)
         self.assertTrue(any(x.rstrip().endswith("LIVE") for x in plain.splitlines()))
 
-    def test_full_width_too(self):
-        plain = strip_ansi(render(self.rows(), NOW, 60, NOW + 30, 100))
-        self.assertIn("²API 0/90", plain)
-        self.assertTrue(all(visible_len(x) <= 100 for x in plain.splitlines()))
+    def test_keuze_gives_its_dollars(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        from agentstatus import cli
+
+        self.conf.write_text("[claude_api]\naan = true\n")
+        self.write({"tijd": ts(2026, 12, 1, 8), "kosten_usd": 4.2}, {"tijd": ts(2026, 12, 4, 8), "kosten_usd": 0.083216})
+        out = io.StringIO()
+        with mock.patch.object(cli, "collect", return_value=[row("claude", "CLAUDE", 10, 20)]), \
+                mock.patch.object(cli.time, "time", return_value=NOW), redirect_stdout(out):
+            self.assertEqual(cli._keuze(self.env), 0)
+        api = json.loads(out.getvalue())["reviewers"][1]
+        self.assertEqual((api["key"], api["staat"], api["cyclus_usd"], api["dag_usd"]),
+                         ("claude_api", "active", 4.2832, 0.0832))
+
+    def test_off_by_default(self):
+        self.assertEqual(reviewers.choice([row("claude", "CLAUDE", 10, 20)], self.env, NOW)[1]["reden"], "uit")
 
 
 if __name__ == "__main__":

@@ -9,10 +9,10 @@ tokens), ``cache`` (read from the cache), ``cache_schrijf`` (written to it),
 poortwachter at the model's prices) and ``tijd`` (epoch seconds). Nothing is
 fetched over the network.
 
-The reviewer has no row of its own: its month shows on the Claude row as
-``API 4/90`` (whole dollars spent in the current credit cycle / the cycle
-budget ``claude_api_maand_usd``). The cycle starts on the 30th at 00:00 local
-time (in a month without a 30th: its last day).
+The reviewer has no row of its own and is not drawn in the pane; its spend
+(``cyclus_usd``, ``dag_usd``) is in ``agent-status-tui --keuze``. The cycle
+starts on the 30th at 00:00 local time (in a month without a 30th: its last
+day).
 """
 
 from __future__ import annotations
@@ -94,8 +94,3 @@ def cycle_spend(env: Env, now: float) -> float:
 
 def day_spend(env: Env, now: float) -> float:
     return spend_since(env, day_start(now), now)
-
-
-def label(spend: float, budget: float) -> str:
-    """``API spent/budget`` in whole dollars, e.g. ``API 4/90``."""
-    return f"API {round(spend)}/{round(budget)}"

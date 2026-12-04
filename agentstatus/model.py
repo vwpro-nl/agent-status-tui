@@ -154,9 +154,6 @@ class AgentStatus:
     reviewer_rank: int | None = None   # place in the poortwachter's reviewer order (1 = first)
     reviewer_state: str | None = None  # "active" (would review now) | "skipped" | "standby"
     reviewer_reason: str | None = None  # why skipped, short ("5u-budget op", "uit")
-    side_label: str | None = None    # a second reviewer on this row (Claude: "API 4/90", the API credit)
-    side_rank: int | None = None     # its place in the reviewer order
-    side_state: str | None = None    # its state, as reviewer_state
 
 
 # --- compact age --------------------------------------------------------------

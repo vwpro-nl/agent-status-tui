@@ -97,12 +97,11 @@ Claude ⁵ (Max, through `claude -p`, the last reserve). It is read from
 number while off; `[claude] reserve`, default on).
 
 Claude API (the Messages API on the Max plan's monthly API credit) has no row
-of its own: once switched on, its mark and spend stand in a side column after
-`data` on the Claude row, e.g. `²API 4/90`: whole dollars spent in the current
-credit cycle (from the 30th, 00:00 local time) of `claude_api_maand_usd`, from
-`~/.local/state/claude-api-gebruik.jsonl` (written by the poortwachter, one line
-per review with its `kosten_usd`). The column takes its cells from the meters,
-so the 62x7 pane keeps its seven lines.
+of its own and is not drawn in the pane (rank ² is not shown). Its budget is
+watched from `~/.local/state/claude-api-gebruik.jsonl` (written by the
+poortwachter, one line per review with its `kosten_usd`): `--keuze` gives its
+dollars of the current credit cycle (from the 30th, 00:00 local time) and of
+the day as `cyclus_usd` and `dag_usd`.
 Since 2026-12-03 the poortwachter takes, per review, the
 first reviewer that is switched on, available and within budget, so the marks
 follow that rule exactly: the reviewer that would review now is bold yellow; a

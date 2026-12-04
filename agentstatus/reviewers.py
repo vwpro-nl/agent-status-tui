@@ -6,8 +6,8 @@ superscripts follow that order. Its config file,
 ``~/.config/poortwachter/config.toml``, switches four of them: ``[ergo] aan``
 (default off), ``[claude_api] aan`` (default off), ``[zai] aan`` (default off)
 and ``[claude] reserve`` (default on). Codex cannot be switched off there.
-Claude API has no row of its own: its mark and spend (``²API 4/90``) go on the
-Claude row, in a side column.
+Claude API has no row of its own and is not drawn in the pane (its spend is in
+``--keuze`` and in the poortwachter's overview).
 
 A reviewer is *skipped* when the poortwachter really skips it now: switched
 off in the config, its row missing or in error, or out of budget by the rule
@@ -33,7 +33,6 @@ from .model import AgentStatus
 ORDER = ("ergo", "claude_api", "codex", "zai", "claude")
 RANKS = {"ergo": 1, "claude_api": 2, "codex": 3, "zai": 4, "claude": 5}
 DEFAULT_SWITCHES = {"ergo": False, "claude_api": False, "codex": True, "zai": False, "claude": True}
-SIDE_OF = {"claude_api": "claude"}     # a reviewer without a row -> the row that shows it
 
 
 def switches(env: Env) -> dict[str, bool]:
@@ -89,7 +88,6 @@ def choice(statuses: list[AgentStatus], env: Env, now: float | None = None) -> l
 
 def annotate(statuses: list[AgentStatus], env: Env, now: float | None = None) -> list[AgentStatus]:
     """The same rows with ``reviewer_rank`` / ``reviewer_state`` / ``reviewer_reason`` filled in."""
-    now = time.time() if now is None else now
     states = {c["key"]: c for c in choice(statuses, env, now)}
     out = []
     for status in statuses:
@@ -98,20 +96,8 @@ def annotate(statuses: list[AgentStatus], env: Env, now: float | None = None) ->
             status = dataclasses.replace(
                 status, reviewer_rank=c["rang"], reviewer_state=c["staat"], reviewer_reason=c["reden"] or None,
             )
-        for side, row in SIDE_OF.items():
-            c = states.get(side)
-            if row == status.key and c is not None and c["aan"]:     # shown once it takes part
-                status = dataclasses.replace(
-                    status, side_label=_side_label(side, env, now), side_rank=c["rang"], side_state=c["staat"],
-                )
         out.append(status)
     return out
-
-
-def _side_label(key: str, env: Env, now: float) -> str:
-    from . import claude_api
-
-    return claude_api.label(claude_api.cycle_spend(env, now), budget.limits(env)["claude_api_maand_usd"])
 
 
 def last_review(env: Env) -> str | None:

@@ -29,6 +29,7 @@ from .env import Env
 from .model import CSI, RESET
 from .poll import collect
 from .render import render_frame
+from . import claude_api
 from .budget import age_seconds, limits
 from .reviewers import choice, last_review
 
@@ -78,6 +79,9 @@ def _keuze(env: Env) -> int:
         c["vijf_uur"] = window(s.five_hour) if s else None
         c["week"] = window(s.weekly) if s else None
         c["leeftijd_s"] = age_seconds(s) if s else None
+        if c["key"] == "claude_api":           # no row: its own dollars, of the credit cycle and the day
+            c["cyclus_usd"] = round(claude_api.cycle_spend(env, now), 4)
+            c["dag_usd"] = round(claude_api.day_spend(env, now), 4)
         out.append(c)
     sys.stdout.write(json.dumps({"tijd": now, "limieten": limits(env), "reviewers": out}) + "\n")
     return 0
