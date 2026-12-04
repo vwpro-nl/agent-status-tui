@@ -7,7 +7,10 @@ Z.ai has no local files; ``AGENT_STATUS_ZAI=0`` switches its row (and its
 network calls) off. Ergo has no provider data at all: its row comes from the
 local usage log the poortwachter and opencode-ergo append to, and the
 reviewer order from the poortwachter's config file; the last review (who
-reviewed and why) from its uitslagen.jsonl. ``None`` for any of these paths
+reviewed and why) from its uitslagen.jsonl. The poortwachter's "Claude API"
+reviewer (the Messages API on the Max plan's monthly API credit) has no row of
+its own: its spend, from the log the poortwachter appends to, goes on the
+Claude row. ``None`` for any of these paths
 (the test default) means "not there".
 """
 
@@ -29,6 +32,7 @@ class Env:
     ergo_usage: Path | None = None
     poortwachter_config: Path | None = None
     poortwachter_verdicts: Path | None = None
+    claude_api_usage: Path | None = None
 
     @classmethod
     def resolve(cls) -> "Env":
@@ -58,6 +62,9 @@ class Env:
             poortwachter_config=env_path(
                 "AGENT_STATUS_POORTWACHTER_CONFIG",
                 home / ".config/poortwachter/config.toml",
+            ),
+            claude_api_usage=env_path(
+                "AGENT_STATUS_CLAUDE_API_USAGE", home / ".local/state/claude-api-gebruik.jsonl"
             ),
             poortwachter_verdicts=env_path(
                 "AGENT_STATUS_POORTWACHTER_UITSLAGEN",

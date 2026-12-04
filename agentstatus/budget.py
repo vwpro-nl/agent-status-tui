@@ -26,7 +26,12 @@ poortwachter's ``config.toml`` (defaults in :data:`DEFAULTS`):
   limit, so the 85% of the others does not apply), the spend of the calendar day below
   ``ergo_dag_usd`` and that of the calendar month below ``ergo_maand_usd``
   (local time). Its week window is information only, and the freshness rule
-  does not apply (the log is read directly).
+  does not apply (the log is read directly);
+* Claude API (the Messages API on the Max plan's monthly API credit; no row
+  of its own, see ``claude_api.py``): only its own dollars count, from
+  ``claude-api-gebruik.jsonl``: the spend of the credit cycle (from the 30th)
+  below ``claude_api_maand_usd`` and that of the calendar day below
+  ``claude_api_dag_usd``.
 
 Read-only: the config file is parsed with ``tomllib``; a missing or broken
 file or value means the defaults.
@@ -49,9 +54,11 @@ DEFAULTS = {
     "ergo_week_usd": 4.60,       # dollars per calendar week for Ergo (fixed, indicative; not for skipping)
     "ergo_vijf_uur_max": 100.0,  # percent of Ergo's own 5h budget (not a provider limit)
     "max_leeftijd_min": 15.0,  # minutes: older figures count as unknown
+    "claude_api_maand_usd": 90.0,  # dollars per credit cycle (from the 30th) for the Claude API reviewer
+    "claude_api_dag_usd": 5.0,     # dollars per calendar day for the Claude API reviewer
 }
 
-NAMES = {"ergo": "Ergo", "codex": "Codex", "zai": "Z.ai", "claude": "Claude"}
+NAMES = {"ergo": "Ergo", "claude_api": "Claude API", "codex": "Codex", "zai": "Z.ai", "claude": "Claude"}
 
 
 def limits(env: Env) -> dict[str, float]:
@@ -116,6 +123,14 @@ def check(key: str, status: AgentStatus | None, env: Env, now: float,
           lim: dict[str, float] | None = None) -> tuple[bool, str]:
     """``(within budget, short reason)``; the reason is empty when within."""
     lim = lim or limits(env)
+    if key == "claude_api":                    # no row: only its own dollars count
+        from . import claude_api
+
+        if claude_api.cycle_spend(env, now) >= lim["claude_api_maand_usd"]:
+            return False, "maandbudget op"
+        if claude_api.day_spend(env, now) >= lim["claude_api_dag_usd"]:
+            return False, "dagbudget op"
+        return True, ""
     if status is None:
         return False, "geen cijfers"
     if status.availability == "error":

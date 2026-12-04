@@ -159,25 +159,25 @@ class ReviewerOrderTests(unittest.TestCase):
 
     def test_ergo_on_is_first_and_active(self):
         self.conf.write_text("[ergo]\naan = true\n[claude]\nreserve = true\n")
-        self.assertEqual(self.states(), {"ergo": (1, "active"), "codex": (2, "standby"),
-                                         "claude": (4, "standby"), "zai": (None, None)})
+        self.assertEqual(self.states(), {"ergo": (1, "active"), "codex": (3, "standby"),
+                                         "claude": (5, "standby"), "zai": (None, None)})
 
     def test_ergo_off_by_default_then_codex(self):
         self.conf.write_text("[codex]\nmodel = \"x\"\n")
         self.assertEqual(self.states()["ergo"], (1, "skipped"))
-        self.assertEqual(self.states()["codex"], (2, "active"))
+        self.assertEqual(self.states()["codex"], (3, "active"))
 
-    def test_zai_gets_3_once_on_and_comes_before_claude_4(self):
+    def test_zai_gets_4_once_on_and_comes_before_claude_5(self):
         self.conf.write_text("[zai]\naan = true\n")
         rows = [row("codex", "CODEX", 90, 40), row("claude", "CLAUDE", 10, 20), row("zai", "Z.AI", 5, 5)]
-        self.assertEqual(self.states(rows), {"codex": (2, "skipped"), "zai": (3, "active"), "claude": (4, "standby")})
+        self.assertEqual(self.states(rows), {"codex": (3, "skipped"), "zai": (4, "active"), "claude": (5, "standby")})
 
     def test_out_of_budget_and_error_are_skipped(self):
         self.conf.write_text("[ergo]\naan = true\n")
         rows = [row("ergo", "ERGO", 30, 20), row("codex", "CODEX", 90, 40),
                 row("claude", "CLAUDE", availability="error")]
-        self.assertEqual(self.states(rows), {"ergo": (1, "active"), "codex": (2, "skipped"),
-                                             "claude": (4, "skipped")})
+        self.assertEqual(self.states(rows), {"ergo": (1, "active"), "codex": (3, "skipped"),
+                                             "claude": (5, "skipped")})
         marked = {s.key: s.reviewer_reason for s in reviewers.annotate(rows, self.env, NOW)}
         self.assertIsNone(marked["ergo"])
         self.assertEqual(marked["codex"], "5u-budget op")
@@ -186,20 +186,21 @@ class ReviewerOrderTests(unittest.TestCase):
     def test_ergo_over_its_5h_window_is_skipped_its_week_is_not(self):
         self.conf.write_text("[ergo]\naan = true\n")
         rows = [row("ergo", "ERGO", 143, 4), row("codex", "CODEX", 30, 40)]
-        self.assertEqual(self.states(rows), {"ergo": (1, "skipped"), "codex": (2, "active")})
+        self.assertEqual(self.states(rows), {"ergo": (1, "skipped"), "codex": (3, "active")})
         rows = [row("ergo", "ERGO", 10, 400), row("codex", "CODEX", 30, 40)]
-        self.assertEqual(self.states(rows), {"ergo": (1, "active"), "codex": (2, "standby")})
+        self.assertEqual(self.states(rows), {"ergo": (1, "active"), "codex": (3, "standby")})
 
     def test_reserve_off_and_missing_row(self):
         self.conf.write_text("[ergo]\naan = true\n[claude]\nreserve = false\n")
         rows = [row("claude", "CLAUDE", 1, 1), row("codex", "CODEX", 10, 1)]
-        self.assertEqual(self.states(rows), {"codex": (2, "active"), "claude": (4, "skipped")})
+        self.assertEqual(self.states(rows), {"codex": (3, "active"), "claude": (5, "skipped")})
 
     def test_choice_names_every_reviewer_in_order_with_its_reason(self):
         self.conf.write_text("[ergo]\naan = true\n")
         c = reviewers.choice([row("codex", "CODEX", 90, 40)], self.env, NOW)
         self.assertEqual([(x["key"], x["staat"], x["reden"]) for x in c],
-                         [("ergo", "skipped", "geen cijfers"), ("codex", "skipped", "5u-budget op"),
+                         [("ergo", "skipped", "geen cijfers"), ("claude_api", "skipped", "uit"),
+                          ("codex", "skipped", "5u-budget op"),
                           ("zai", "skipped", "uit"), ("claude", "skipped", "geen cijfers")])
 
     def test_broken_or_missing_config_means_defaults(self):
@@ -348,9 +349,10 @@ class KeuzeCommandTests(unittest.TestCase):
                 self.assertEqual(cli._keuze(env), 0)
         data = json.loads(out.getvalue())
         self.assertEqual([(x["key"], x["budget"], x["reden"], x["staat"]) for x in data["reviewers"]],
-                         [("ergo", False, "geen cijfers", "skipped"), ("codex", False, "5u-budget op", "skipped"),
+                         [("ergo", False, "geen cijfers", "skipped"), ("claude_api", True, "uit", "skipped"),
+                          ("codex", False, "5u-budget op", "skipped"),
                           ("zai", False, "uit", "skipped"), ("claude", True, "", "active")])
-        self.assertEqual(data["reviewers"][1]["vijf_uur"]["procent"], 90)
+        self.assertEqual(data["reviewers"][2]["vijf_uur"]["procent"], 90)
         self.assertEqual(data["limieten"]["vijf_uur_max"], 85.0)
 
 

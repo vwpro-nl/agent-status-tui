@@ -89,10 +89,20 @@ every refresh). No network access.
 
 ### Reviewer order
 
-A superscript in the last cell of the agent column (`¹`, `²`, `³`, `⁴`) shows the
-poortwachter's reviewer order: Ergo ¹ → Codex ² → Z.ai ³ → Claude ⁴. It is read from
-`~/.config/poortwachter/config.toml` (`[ergo] aan`, default off; `[zai] aan`,
-default off, and Z.ai has no number while off; `[claude] reserve`, default on).
+A superscript in the last cell of the agent column (`¹` … `⁵`) shows the
+poortwachter's reviewer order: Ergo ¹ → Claude API ² → Codex ³ → Z.ai ⁴ →
+Claude ⁵ (Max, through `claude -p`, the last reserve). It is read from
+`~/.config/poortwachter/config.toml` (`[ergo] aan`, default off;
+`[claude_api] aan`, default off; `[zai] aan`, default off, and Z.ai has no
+number while off; `[claude] reserve`, default on).
+
+Claude API (the Messages API on the Max plan's monthly API credit) has no row
+of its own: once switched on, its mark and spend stand in a side column after
+`data` on the Claude row, e.g. `²API 4/90`: whole dollars spent in the current
+credit cycle (from the 30th, 00:00 local time) of `claude_api_maand_usd`, from
+`~/.local/state/claude-api-gebruik.jsonl` (written by the poortwachter, one line
+per review with its `kosten_usd`). The column takes its cells from the meters,
+so the 62x7 pane keeps its seven lines.
 Since 2026-12-03 the poortwachter takes, per review, the
 first reviewer that is switched on, available and within budget, so the marks
 follow that rule exactly: the reviewer that would review now is bold yellow; a
@@ -107,7 +117,9 @@ judged only by its own dollars from `ergo-gebruik.jsonl`: its 5h window below
 100% of its 5h budget (`ergo_vijf_uur_usd`, `ergo_vijf_uur_max`: its own budget, not a provider's
 hard limit, so not the 85% of the others), below $2 in the calendar day and
 below $20 in the calendar month (`ergo_dag_usd`, `ergo_maand_usd`); its week
-bar is information only. `agent-status-tui --keuze` prints the same as
+bar is information only. Claude API likewise only by its own dollars: below
+$90 in the credit cycle and below $5 in the calendar day
+(`claude_api_maand_usd`, `claude_api_dag_usd`). `agent-status-tui --keuze` prints the same as
 JSON for the poortwachter, which calls it at the start of every review.
 
 Who reviewed last and why (`15:12 Codex – Ergo 5u-budget op`) is shown muted

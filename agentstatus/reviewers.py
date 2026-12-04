@@ -1,11 +1,13 @@
 """The poortwachter's reviewer order, for the superscript before the 5h meter.
 
 The poortwachter (the code-review gate) asks its reviewers in a fixed order:
-1 Ergo, 2 Codex, 3 Z.ai, 4 Claude: the superscripts follow that order. Its
-config file, ``~/.config/poortwachter/config.toml``, switches three of
-them: ``[ergo] aan`` (default off), ``[zai] aan`` (default off) and
-``[claude] reserve`` (default on). Codex cannot be
-switched off there.
+1 Ergo, 2 Claude API, 3 Codex, 4 Z.ai, 5 Claude (Max, the last reserve): the
+superscripts follow that order. Its config file,
+``~/.config/poortwachter/config.toml``, switches four of them: ``[ergo] aan``
+(default off), ``[claude_api] aan`` (default off), ``[zai] aan`` (default off)
+and ``[claude] reserve`` (default on). Codex cannot be switched off there.
+Claude API has no row of its own: its mark and spend (``²API 4/90``) go on the
+Claude row, in a side column.
 
 A reviewer is *skipped* when the poortwachter really skips it now: switched
 off in the config, its row missing or in error, or out of budget by the rule
@@ -28,9 +30,10 @@ from . import budget
 from .env import Env
 from .model import AgentStatus
 
-ORDER = ("ergo", "codex", "zai", "claude")
-RANKS = {"ergo": 1, "codex": 2, "zai": 3, "claude": 4}
-DEFAULT_SWITCHES = {"ergo": False, "codex": True, "zai": False, "claude": True}
+ORDER = ("ergo", "claude_api", "codex", "zai", "claude")
+RANKS = {"ergo": 1, "claude_api": 2, "codex": 3, "zai": 4, "claude": 5}
+DEFAULT_SWITCHES = {"ergo": False, "claude_api": False, "codex": True, "zai": False, "claude": True}
+SIDE_OF = {"claude_api": "claude"}     # a reviewer without a row -> the row that shows it
 
 
 def switches(env: Env) -> dict[str, bool]:
@@ -49,7 +52,9 @@ def switches(env: Env) -> dict[str, bool]:
     ergo = conf.get("ergo") if isinstance(conf.get("ergo"), dict) else {}
     claude = conf.get("claude") if isinstance(conf.get("claude"), dict) else {}
     zai = conf.get("zai") if isinstance(conf.get("zai"), dict) else {}
+    api = conf.get("claude_api") if isinstance(conf.get("claude_api"), dict) else {}
     on["ergo"] = ergo.get("aan", False) is True
+    on["claude_api"] = api.get("aan", False) is True
     on["zai"] = zai.get("aan", False) is True
     on["claude"] = claude.get("reserve", True) is not False
     return on
@@ -84,16 +89,29 @@ def choice(statuses: list[AgentStatus], env: Env, now: float | None = None) -> l
 
 def annotate(statuses: list[AgentStatus], env: Env, now: float | None = None) -> list[AgentStatus]:
     """The same rows with ``reviewer_rank`` / ``reviewer_state`` / ``reviewer_reason`` filled in."""
+    now = time.time() if now is None else now
     states = {c["key"]: c for c in choice(statuses, env, now)}
     out = []
     for status in statuses:
         c = states.get(status.key)
-        if c is not None and (c["aan"] or c["key"] != "zai"):     # Z.ai gets its 3 once it takes part
+        if c is not None and (c["aan"] or c["key"] != "zai"):     # Z.ai gets its 4 once it takes part
             status = dataclasses.replace(
                 status, reviewer_rank=c["rang"], reviewer_state=c["staat"], reviewer_reason=c["reden"] or None,
             )
+        for side, row in SIDE_OF.items():
+            c = states.get(side)
+            if row == status.key and c is not None and c["aan"]:     # shown once it takes part
+                status = dataclasses.replace(
+                    status, side_label=_side_label(side, env, now), side_rank=c["rang"], side_state=c["staat"],
+                )
         out.append(status)
     return out
+
+
+def _side_label(key: str, env: Env, now: float) -> str:
+    from . import claude_api
+
+    return claude_api.label(claude_api.cycle_spend(env, now), budget.limits(env)["claude_api_maand_usd"])
 
 
 def last_review(env: Env) -> str | None:

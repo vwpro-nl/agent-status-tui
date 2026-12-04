@@ -241,20 +241,40 @@ def _data_cell(status: AgentStatus) -> tuple[str, str]:
 SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 
 
-def _reviewer_mark(status: AgentStatus) -> str:
-    """The poortwachter rank as one superscript cell (`¹`), or a blank cell
-    for an agent without a reviewer role. The reviewer that would review now
-    is bold yellow, a skipped one (off, used up, not available) dim, one on
-    standby muted."""
-    rank = status.reviewer_rank
+def _mark(rank, state) -> str:
+    """A poortwachter rank as one superscript cell (`¹`), or a blank cell
+    without a reviewer role. The reviewer that would review now is bold
+    yellow, a skipped one (off, used up, not available) dim, one on standby
+    muted."""
     if not isinstance(rank, int) or not 0 <= rank <= 9:
         return " "
     mark = SUPERSCRIPTS[rank]
-    if status.reviewer_state == "active":
+    if state == "active":
         return BOLD + YELLOW + mark + RESET
-    if status.reviewer_state == "skipped":
+    if state == "skipped":
         return DIM + MUTED + mark + RESET
     return MUTED + mark + RESET
+
+
+def _reviewer_mark(status: AgentStatus) -> str:
+    return _mark(status.reviewer_rank, status.reviewer_state)
+
+
+def _side_width(agents) -> int:
+    """Cells of the side column (a second reviewer on a row: Claude's
+    ``²API 4/90``), its mark included; 0 when no row has one."""
+    return max((1 + visible_len(s.side_label) for s in agents if s.side_label), default=0)
+
+
+def _side_cell(status: AgentStatus, side_w: int) -> str:
+    """The side column of one row: the second reviewer's mark and its label
+    (muted; dim when that reviewer is skipped), or blanks."""
+    if not side_w:
+        return ""
+    if not status.side_label:
+        return " " * side_w
+    colour = DIM + MUTED if status.side_state == "skipped" else MUTED
+    return ansi_ljust(_mark(status.side_rank, status.side_state) + colour + status.side_label + RESET, side_w)
 
 
 def _name_cell(status: AgentStatus, agent_w: int) -> str:
@@ -291,7 +311,7 @@ def _window_header(label: str, bar_w: int, reset_w: int, gap: int) -> str:
 
 
 def _render_table(
-    agents, now, agent_w, first_bar_w, second_bar_w, reset_w, gap, block_gap, label_w=None,
+    agents, now, agent_w, first_bar_w, second_bar_w, reset_w, gap, block_gap, label_w=None, side_w=0,
 ):
     # ``label_w``: the tier's own reset width, against which a fixed label is
     # chosen (cents or dollars); ``reset_w`` may be wider so it is never cut.
@@ -305,6 +325,7 @@ def _render_table(
         + _window_header("week", second_bar_w, reset_w, gap)
         + " " * block_gap
         + "data"
+        + (" " * (block_gap + side_w) if side_w else "")
     ) + RESET
     rows = []
     for status in agents:
@@ -317,8 +338,9 @@ def _render_table(
             + _window_block(status.weekly, now, second_bar_w, reset_w, gap, label_w)
             + " " * block_gap
             + dcolour
-            + dtext
+            + (dtext.ljust(4) if side_w else dtext)
             + RESET
+            + (" " * block_gap + _side_cell(status, side_w) if side_w else "")
         )
     return header, rows
 
@@ -349,15 +371,21 @@ def render(
     no spare line for it."""
     content_w = max(16, width)
 
+    # the side column (Claude's "²API 4/90") takes its cells from the meters,
+    # after the data column; no extra row (the 62x7 pane has none to spare)
+    side_w = _side_width(agents)
     full, compact = _fitted(agents, FULL_GEOMETRY), _fitted(agents, COMPACT_GEOMETRY)
-    if content_w >= FULL_MIN + _fixed_width(full) - _fixed_width(FULL_GEOMETRY):
+    side = lambda geometry: side_w + geometry[3] if side_w else 0
+    if content_w >= FULL_MIN + _fixed_width(full) - _fixed_width(FULL_GEOMETRY) + side(full):
         header, rows = _render_table(
-            agents, now, *_allocated_geometry(content_w, full), label_w=FULL_GEOMETRY[1]
+            agents, now, *_allocated_geometry(content_w - side(full), full), label_w=FULL_GEOMETRY[1],
+            side_w=side_w,
         )
         five_h_col = FULL_GEOMETRY[0] + 1          # name column + its space
-    elif content_w >= _fixed_width(compact) + 2 * MIN_BAR_WIDTH:
+    elif content_w >= _fixed_width(compact) + 2 * MIN_BAR_WIDTH + side(compact):
         header, rows = _render_table(
-            agents, now, *_allocated_geometry(content_w, compact), label_w=COMPACT_GEOMETRY[1]
+            agents, now, *_allocated_geometry(content_w - side(compact), compact), label_w=COMPACT_GEOMETRY[1],
+            side_w=side_w,
         )
         five_h_col = None                          # centred fallback below
     else:
