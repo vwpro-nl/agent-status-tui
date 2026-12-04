@@ -49,11 +49,20 @@ class ErgoAdapterTests(unittest.TestCase):
         self.assertAlmostEqual(cost, 0.6 + 0.012 + 0.3)
 
     def test_budgets_from_the_config(self):
-        self.assertEqual(ergo.budgets(self.env), (0.28, 20 * 7 / 30.4))       # defaults
+        # NOW is in January (31 days): $20 / 31 / 12 working hours x 5 and $20 / 31 x 7
+        five, week = ergo.budgets(self.env, NOW)
+        self.assertAlmostEqual(five, 20 / 31 / 12 * 5)
+        self.assertAlmostEqual(week, 20 / 31 * 7)
+        self.assertEqual((round(five * 100), round(week, 2)), (27, 4.52))      # as for December
+        # February 2027 has 28 days: the budgets follow the month by themselves
+        feb = time.mktime((2027, 2, 10, 12, 0, 0, 0, 0, -1))
+        self.assertAlmostEqual(ergo.budgets(self.env, feb)[1], 20 / 28 * 7)
         conf = Path(self.tmp.name) / "config.toml"
-        conf.write_text("[budget]\nergo_vijf_uur_usd = 0.5\nergo_maand_usd = 30.4\n")
+        conf.write_text("[budget]\nergo_werkuren = 10\nergo_maand_usd = 31\n")
         env = dataclasses.replace(self.env, poortwachter_config=conf)
-        self.assertEqual(ergo.budgets(env), (0.5, 7.0))
+        self.assertEqual(ergo.budgets(env, NOW), (0.5, 7.0))
+        conf.write_text("[budget]\nergo_werkuren = 0\n")                    # nonsense: the default 12
+        self.assertAlmostEqual(ergo.budgets(env, NOW)[0], 20 / 31 / 12 * 5)
 
     def test_five_hour_window_starts_at_first_use_and_lasts_5h(self):
         h = 3600
@@ -84,26 +93,29 @@ class ErgoAdapterTests(unittest.TestCase):
         )
         status = ergo.poll(self.env, NOW)
         five, week = status.five_hour, status.weekly
-        self.assertAlmostEqual(five.used_percent, 0.12 / 0.28 * 100)
+        five_budget, week_budget = ergo.budgets(self.env, NOW)
+        self.assertAlmostEqual(five.used_percent, 0.12 / five_budget * 100)
         self.assertEqual((five.resets_at, five.nominal_minutes), (NOW - 3600 + 5 * 3600, 300))
-        self.assertAlmostEqual(week.used_percent, 0.42 / (20 * 7 / 30.4) * 100)
+        self.assertAlmostEqual(week.used_percent, 0.42 / week_budget * 100)
         self.assertEqual(week.resets_at, ergo.week_start(monday + 8 * 86400))
-        self.assertEqual(five.reset_label, "12/28")     # cents spent/budget
-        self.assertEqual(week.reset_label, "42/461")
+        self.assertEqual(five.reset_label, "12/27")     # cents spent/budget
+        self.assertEqual(five.reset_label_alt, None)
+        self.assertEqual(week.reset_label, "42/452")
+        self.assertEqual(week.reset_label_alt, "0,4/4,5")   # dollars, when the cents do not fit
         self.assertEqual(status.freshness_kind, "live")
         self.assertEqual(status.last_activity, NOW - 60)
         # the reset column keeps the cents, the white marker shows the elapsed share
         text, _, elapsed = time_budget(five, NOW)
-        self.assertEqual(text, "12/28")
+        self.assertEqual(text, "12/27")
         self.assertAlmostEqual(elapsed, 20.0)
         text, _, elapsed = time_budget(week, NOW)
-        self.assertEqual(text, "42/461")
+        self.assertEqual(text, "42/452")
         self.assertAlmostEqual(elapsed, (NOW - monday) / (week.resets_at - monday) * 100, places=3)
 
     def test_no_window_running_is_0_without_marker(self):
         self.write({"invoer": 100_000, "cache": 0, "uitvoer": 0, "tijd": NOW - 6 * 3600})
         five = ergo.poll(self.env, NOW).five_hour
-        self.assertEqual((five.used_percent, five.resets_at, five.reset_label), (0.0, None, "0/28"))
+        self.assertEqual((five.used_percent, five.resets_at, five.reset_label), (0.0, None, "0/27"))
         self.assertEqual(time_budget(five, NOW)[2], None)
 
     def test_label_without_reset_has_no_marker(self):
@@ -269,10 +281,12 @@ class BudgetRuleTests(unittest.TestCase):
         self.log.write_text("".join(json.dumps({"invoer": round(usd * 1_000_000), "cache": 0, "uitvoer": 0,
                                                 "tijd": tijd}) + "\n" for usd, tijd in entries))
 
-    def test_ergo_5h_below_85_week_information_only(self):
-        # 5h counts like for the others (< 85% of its $0.28); the week does not, nor the age of the figures
-        self.assertEqual(self.check("ergo", self.rolling(84.9, 4)), (True, ""))
-        self.assertEqual(self.check("ergo", self.rolling(85, 4)), (False, "5u-budget op"))
+    def test_ergo_5h_below_100_week_information_only(self):
+        # its own 5h budget, not a provider's limit: up to 100% (the others stop at 85%);
+        # the week does not count, nor the age of the figures
+        self.assertEqual(self.check("ergo", self.rolling(99.9, 4)), (True, ""))
+        self.assertEqual(self.check("ergo", self.rolling(100, 4)), (False, "5u-budget op"))
+        self.assertEqual(self.check("codex", wrow("codex", 85, 10)), (False, "5u-budget op"))
         self.assertEqual(self.check("ergo", self.rolling(10, 400)), (True, ""))
         self.assertEqual(self.check("ergo", self.rolling(None, None, kind="cache", age=3600)), (True, ""))
         self.assertEqual(self.check("ergo", None), (False, "geen cijfers"))
@@ -382,25 +396,39 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(len(lines), 5)
         self.assertIn("refresh in", strip_ansi(lines[-1]))
 
-    def test_cents_label(self):
-        self.assertEqual(ergo.cents_label(0.16, 0.28), "16/28")
-        self.assertEqual(ergo.cents_label(0.614, 20 * 7 / 30.4), "61/461")
-        self.assertEqual(ergo.cents_label(0.0, 0.28), "0/28")
+    def test_cents_and_dollars_labels(self):
+        self.assertEqual(ergo.cents_label(0.04, 0.269), "4/27")
+        self.assertEqual(ergo.cents_label(0.614, 4.516), "61/452")
+        self.assertEqual(ergo.cents_label(0.0, 0.269), "0/27")
+        self.assertEqual(ergo.dollars_label(0.33, 4.516), "0,3/4,5")
+        self.assertEqual(ergo.dollars_label(12.34, 4.516), "12,3/4,5")
 
-    def test_cents_cut_at_the_column_never_wider(self):
-        ergo_row = AgentStatus(
+    def ergo_row(self, five_label, week_label, week_alt):
+        return AgentStatus(
             key="ergo", display_name="ERGO",
-            five_hour=Window(115.0, None, None, reset_label="16/14"),
-            weekly=Window(13.0, None, None, reset_label="61/461"),
+            five_hour=Window(115.0, None, None, reset_label=five_label),
+            weekly=Window(13.0, None, None, reset_label=week_label, reset_label_alt=week_alt),
             freshness_kind="live", source_age=0.0, last_activity=NOW, availability="ok")
-        frame = render_frame([ergo_row], NOW, 60, NOW + 30, 62, 7)
-        self.assertTrue(all(len(strip_ansi(line)) == 62 for line in frame.split("\n")))
-        text = strip_ansi(frame)
-        self.assertIn("16/14", text)
-        self.assertIn("61/46", text)          # compact tier: 5 cells, cut
-        wide = strip_ansi(render([ergo_row], NOW, 60, NOW + 30, 80))
-        self.assertIn("61/461", wide)
-        self.assertIn("LIVE", text)
+
+    def test_week_in_dollars_when_the_cents_do_not_fit_nothing_cut(self):
+        rows = [self.ergo_row("4/27", "33/452", "0,3/4,5"), row("codex", "CODEX", 30, 40)]
+        frame = render_frame(rows, NOW, 60, NOW + 30, 62, 7)     # the real pane: compact, 5 cells
+        lines = [strip_ansi(line) for line in frame.split("\n")]
+        self.assertTrue(all(len(line) == 62 for line in lines))
+        ergo_line = next(line for line in lines if line.startswith(" ERGO") or line.startswith("ERGO"))
+        self.assertIn("4/27", ergo_line)
+        self.assertIn("0,3/4,5", ergo_line)                       # whole, the column widened
+        self.assertNotIn("33/45", ergo_line)
+        self.assertIn("LIVE", ergo_line)
+        wide = strip_ansi(render(rows, NOW, 60, NOW + 30, 80))   # full tier: 6 cells, the cents fit
+        self.assertIn("33/452", wide)
+
+    def test_a_long_5h_label_widens_the_column_too(self):
+        rows = [self.ergo_row("123/27", "33/452", "0,3/4,5")]
+        for width in (62, 80, 120):
+            text = strip_ansi(render(rows, NOW, 60, NOW + 30, width))
+            self.assertIn("123/27", text)
+            self.assertTrue(("33/452" in text) or ("0,3/4,5" in text))
 
 
 if __name__ == "__main__":

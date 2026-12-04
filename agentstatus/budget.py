@@ -20,8 +20,10 @@ poortwachter's ``config.toml`` (defaults in :data:`DEFAULTS`):
 * Z.ai: also weekly use at most ``zai_week_max`` percent (the rest is kept
   for Hermes);
 * Ergo: only its own dollars count, from ``ergo-gebruik.jsonl``: its
-  5-hour window (a share of ``ergo_vijf_uur_usd``, see ``adapters/ergo.py``)
-  below ``vijf_uur_max`` percent, the spend of the calendar day below
+  5-hour window (a share of its 5h budget, month / days in the month /
+  ``ergo_werkuren`` x 5, see ``adapters/ergo.py``) below
+  ``ergo_vijf_uur_max`` percent (100: its own budget, not a provider's hard
+  limit, so the 85% of the others does not apply), the spend of the calendar day below
   ``ergo_dag_usd`` and that of the calendar month below ``ergo_maand_usd``
   (local time). Its week window is information only, and the freshness rule
   does not apply (the log is read directly).
@@ -43,7 +45,8 @@ DEFAULTS = {
     "zai_week_max": 70.0,      # percent of the week for Z.ai; the rest is Hermes's
     "ergo_maand_usd": 20.0,    # dollars per calendar month for Ergo
     "ergo_dag_usd": 2.0,       # dollars per calendar day for Ergo
-    "ergo_vijf_uur_usd": 0.28, # dollars per 5-hour window for Ergo (12 working hours a day)
+    "ergo_werkuren": 12.0,     # working hours a day: Ergo's 5h budget = month / days / hours x 5
+    "ergo_vijf_uur_max": 100.0,  # percent of Ergo's own 5h budget (not a provider limit)
     "max_leeftijd_min": 15.0,  # minutes: older figures count as unknown
 }
 
@@ -118,7 +121,7 @@ def check(key: str, status: AgentStatus | None, env: Env, now: float,
         return False, "cijfers niet leesbaar"
     if key == "ergo":
         five = status.five_hour
-        if five is not None and five.used_percent is not None and five.used_percent >= lim["vijf_uur_max"]:
+        if five is not None and five.used_percent is not None and five.used_percent >= lim["ergo_vijf_uur_max"]:
             return False, "5u-budget op"
         if month_spend(env, now) >= lim["ergo_maand_usd"]:
             return False, "maandbudget op"

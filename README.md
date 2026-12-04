@@ -72,15 +72,18 @@ Ergo is pay per token and has no quota surface, so its row is a spending
 meter. Each usage line carries `invoer` (input tokens, cached included),
 `cache` (cached input), `uitvoer` (output, reasoning included) and `tijd`.
 Cost: $1 per million uncached input, $0.03 per million cached input, $3 per
-million output. The budgets come from `[budget]` of the poortwachter's
-`config.toml`. The windows work like the other agents': the **5h** window
-starts at the first use after the previous one ended and lasts 5 hours (0%
-while none runs), its budget `ergo_vijf_uur_usd` ($0.28, 12 working hours a
-day); the **week** is the calendar week from Monday 00:00, its budget
-`ergo_maand_usd` × 7 / 30.4 ($4.61). So the white elapsed marker shows the
-elapsed share of each window. The reset column shows the money instead of the
-countdown, in whole cents, spent/budget (`12/28` for 5h, `61/461` for the
-week), cut at the column width (the column never widens); a share above 100%
+million output. The budgets follow the calendar month (`[budget]` of the
+poortwachter's `config.toml`): 5h = `ergo_maand_usd` ($20) / days in the
+month / `ergo_werkuren` (12) × 5, week = month / days in the month × 7
+(December: $0.269 and $4.52). The windows work like the other agents': the
+**5h** window starts at the first use after the previous one ended and lasts
+5 hours (0% while none runs); the **week** is the calendar week from Monday
+00:00. So the white elapsed marker shows the elapsed share of each window.
+The reset column shows the money instead of the countdown: 5h in whole cents
+spent/budget (`4/27`), the week in cents (`33/452`) or, when that does not fit
+the column, in dollars with one decimal (`0,3/4,5`). Nothing is cut: the
+reset column widens for a label that does not fit (the meters give way); a
+share above 100%
 is shown as it is. The data column is `LIVE` (the file is read on
 every refresh). No network access.
 
@@ -101,9 +104,10 @@ the poortwachter's config): figures known and at most 15 minutes old; 5-hour
 use below 85%; weekly use at most the elapsed share of the week plus 10
 points; Z.ai also at most 70% of its week (the rest is for Hermes). Ergo is
 judged only by its own dollars from `ergo-gebruik.jsonl`: its 5h window below
-85% of $0.28, below $2 in the calendar day and below $20 in the calendar month
-(`ergo_vijf_uur_usd`, `ergo_dag_usd`, `ergo_maand_usd`); its week bar is
-information only. `agent-status-tui --keuze` prints the same as
+100% of its 5h budget (`ergo_vijf_uur_max`: its own budget, not a provider's
+hard limit, so not the 85% of the others), below $2 in the calendar day and
+below $20 in the calendar month (`ergo_dag_usd`, `ergo_maand_usd`); its week
+bar is information only. `agent-status-tui --keuze` prints the same as
 JSON for the poortwachter, which calls it at the start of every review.
 
 Who reviewed last and why (`15:12 Codex – Ergo 5u-budget op`) is shown muted

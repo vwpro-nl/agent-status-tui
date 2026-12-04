@@ -9,25 +9,28 @@ call), with the fields ``invoer`` (input tokens, cached ones included),
 included) and ``tijd`` (epoch seconds). Nothing is fetched over the network.
 
 Cost per line, in dollars per million tokens: uncached input 1, cached input
-0.03, output 3. The budgets come from ``[budget]`` of the poortwachter's
-``config.toml`` (see ``budget.py``): ``ergo_vijf_uur_usd`` ($0.28) per
-5-hour window, the month ``ergo_maand_usd`` ($20) of which a week is
-7 / 30.4. The windows work like the other agents':
+0.03, output 3. The budgets follow the calendar month, from ``[budget]`` of
+the poortwachter's ``config.toml`` (see ``budget.py``): 5h = month
+(``ergo_maand_usd``, $20) / days in the month / ``ergo_werkuren`` (12) x 5,
+week = month / days in the month x 7 (December: $0.269 and $4.52). The
+windows work like the other agents':
 
 * 5h: starts at the first use after the previous window ended and lasts
   5 hours (a session window); without a window running the meter is 0%;
 * week: the calendar week, from Monday 00:00 local time.
 
 So the white elapsed marker shows the elapsed share of each window. The reset
-column shows the money instead of the countdown, in whole cents:
-spent/budget (``12/28`` for 5h, ``61/461`` for the week); a text wider than
-the column is cut, the column never widens. A share above 100% is shown as
-it is (the meter is full). The data column is LIVE: the file is read on
-every refresh.
+column shows the money instead of the countdown: 5h in whole cents
+spent/budget (``4/27``), the week in cents too (``33/452``) or, when that does
+not fit the column, in dollars with one decimal (``0,3/4,5``). Nothing is cut:
+the renderer widens the reset column for a label that still does not fit. A
+share above 100% is shown as it is (the meter is full). The data column is
+LIVE: the file is read on every refresh.
 """
 
 from __future__ import annotations
 
+import calendar
 import json
 import time
 
@@ -88,8 +91,13 @@ def read_entries(env: Env) -> list[tuple[float, float]]:
 
 
 def cents_label(spend: float, budget: float) -> str:
-    """``spent/budget`` in whole cents, e.g. ``16/14``."""
+    """``spent/budget`` in whole cents, e.g. ``4/27``."""
     return f"{round(spend * 100)}/{round(budget * 100)}"
+
+
+def dollars_label(spend: float, budget: float) -> str:
+    """``spent/budget`` in dollars with one decimal and a decimal comma, e.g. ``0,3/4,5``."""
+    return f"{spend:.1f}/{budget:.1f}".replace(".", ",")
 
 
 def detect(env: Env) -> Detection:
@@ -117,12 +125,17 @@ def week_start(now: float) -> float:
     return time.mktime((t.tm_year, t.tm_mon, t.tm_mday - t.tm_wday, 0, 0, 0, 0, 0, -1))
 
 
-def budgets(env: Env) -> tuple[float, float]:
-    """``(5h, week)`` budgets in dollars from the poortwachter's ``[budget]``."""
-    from ..budget import limits
+def budgets(env: Env, now: float) -> tuple[float, float]:
+    """``(5h, week)`` budgets in dollars for the calendar month of ``now``:
+    month / days / working hours x 5 and month / days x 7."""
+    from ..budget import DEFAULTS, limits
 
     lim = limits(env)
-    return lim["ergo_vijf_uur_usd"], lim["ergo_maand_usd"] * 7 / 30.4
+    t = time.localtime(now)
+    days = calendar.monthrange(t.tm_year, t.tm_mon)[1]
+    hours = lim["ergo_werkuren"] if lim["ergo_werkuren"] > 0 else DEFAULTS["ergo_werkuren"]
+    per_day = lim["ergo_maand_usd"] / days
+    return per_day / hours * 5, per_day * 7
 
 
 def _share(spend: float, budget: float) -> float:
@@ -131,7 +144,7 @@ def _share(spend: float, budget: float) -> float:
 
 def poll(env: Env, now: float) -> AgentStatus:
     entries = read_entries(env)
-    five_budget, week_budget = budgets(env)
+    five_budget, week_budget = budgets(env, now)
     start = five_hour_window([t for t, _ in entries], now)
     if start is None:
         spend_5h, five_reset = 0.0, None
@@ -148,7 +161,8 @@ def poll(env: Env, now: float) -> AgentStatus:
         five_hour=Window(_share(spend_5h, five_budget), five_reset, 300 if five_reset else None,
                          reset_label=cents_label(spend_5h, five_budget)),
         weekly=Window(_share(spend_week, week_budget), next_monday, round((next_monday - monday) / 60),
-                      reset_label=cents_label(spend_week, week_budget)),
+                      reset_label=cents_label(spend_week, week_budget),
+                      reset_label_alt=dollars_label(spend_week, week_budget)),
         freshness_kind="live",
         source_age=0.0,
         last_activity=last,

@@ -126,6 +126,7 @@ class Window:
     resets_at: float | None         # epoch seconds
     nominal_minutes: int | None     # for the elapsed marker only
     reset_label: str | None = None  # fixed text in place of the countdown (Ergo: spent/budget in cents)
+    reset_label_alt: str | None = None  # shorter-to-read fallback when reset_label does not fit (Ergo: dollars)
 
 
 @dataclasses.dataclass(frozen=True)

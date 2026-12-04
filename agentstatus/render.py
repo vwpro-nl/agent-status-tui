@@ -197,6 +197,25 @@ def _allocated_geometry(width: int, geometry: tuple[int, int, int, int]):
     return agent_w, first_bar, second_bar, reset_w, gap, block_gap
 
 
+def _label(window, reset_w: int) -> str | None:
+    """A window's fixed reset text for a column of ``reset_w``: its label, or
+    the alternative (Ergo's dollars) when the label does not fit."""
+    if window is None or not window.reset_label:
+        return None
+    if len(window.reset_label) > reset_w and window.reset_label_alt:
+        return window.reset_label_alt
+    return window.reset_label
+
+
+def _fitted(agents, geometry: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """The tier's geometry with the reset column widened so that no fixed
+    reset text (Ergo's money) is ever cut."""
+    agent_w, reset_w, gap, block_gap = geometry
+    need = max((len(_label(w, reset_w)) for s in agents for w in (s.five_hour, s.weekly)
+                if _label(w, reset_w)), default=0)
+    return agent_w, max(reset_w, need), gap, block_gap
+
+
 COMPACT_FIXED_WIDTH = _fixed_width(COMPACT_GEOMETRY)
 COMPACT_MIN = COMPACT_FIXED_WIDTH + 2 * MIN_BAR_WIDTH
 
@@ -250,6 +269,7 @@ def _window_block(
     bar_w: int,
     reset_w: int,
     gap: int,
+    label_w: int | None = None,
 ) -> str:
     """``<meter>  <reset>`` -- the percentage lives inside ``<meter>``; there is
     no separate percentage field.  A missing window is an honest centred
@@ -258,6 +278,7 @@ def _window_block(
     if window is None:
         return DIM + "--".center(bar_w) + " " * gap + "--".center(reset_w) + RESET
     reset_text, pace_colour, elapsed = time_budget(window, now)
+    reset_text = _label(window, label_w or reset_w) or reset_text
     meter = bar(window.used_percent, elapsed, bar_w)
     reset = pace_colour + reset_text[:reset_w].ljust(reset_w) + RESET
     return meter + " " * gap + reset
@@ -270,8 +291,10 @@ def _window_header(label: str, bar_w: int, reset_w: int, gap: int) -> str:
 
 
 def _render_table(
-    agents, now, agent_w, first_bar_w, second_bar_w, reset_w, gap, block_gap,
+    agents, now, agent_w, first_bar_w, second_bar_w, reset_w, gap, block_gap, label_w=None,
 ):
+    # ``label_w``: the tier's own reset width, against which a fixed label is
+    # chosen (cents or dollars); ``reset_w`` may be wider so it is never cut.
     # The whole header row is MUTED, matching the footer. Wrapping the built
     # string in colour does not change its visible width or positioning.
     header = MUTED + (
@@ -289,9 +312,9 @@ def _render_table(
         rows.append(
             _name_cell(status, agent_w)
             + " "
-            + _window_block(status.five_hour, now, first_bar_w, reset_w, gap)
+            + _window_block(status.five_hour, now, first_bar_w, reset_w, gap, label_w)
             + " " * block_gap
-            + _window_block(status.weekly, now, second_bar_w, reset_w, gap)
+            + _window_block(status.weekly, now, second_bar_w, reset_w, gap, label_w)
             + " " * block_gap
             + dcolour
             + dtext
@@ -326,14 +349,15 @@ def render(
     no spare line for it."""
     content_w = max(16, width)
 
-    if content_w >= FULL_MIN:
+    full, compact = _fitted(agents, FULL_GEOMETRY), _fitted(agents, COMPACT_GEOMETRY)
+    if content_w >= FULL_MIN + _fixed_width(full) - _fixed_width(FULL_GEOMETRY):
         header, rows = _render_table(
-            agents, now, *_allocated_geometry(content_w, FULL_GEOMETRY)
+            agents, now, *_allocated_geometry(content_w, full), label_w=FULL_GEOMETRY[1]
         )
         five_h_col = FULL_GEOMETRY[0] + 1          # name column + its space
-    elif content_w >= COMPACT_MIN:
+    elif content_w >= _fixed_width(compact) + 2 * MIN_BAR_WIDTH:
         header, rows = _render_table(
-            agents, now, *_allocated_geometry(content_w, COMPACT_GEOMETRY)
+            agents, now, *_allocated_geometry(content_w, compact), label_w=COMPACT_GEOMETRY[1]
         )
         five_h_col = None                          # centred fallback below
     else:
