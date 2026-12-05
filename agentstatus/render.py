@@ -226,7 +226,12 @@ def _pct_text(window) -> str:
     return f"{window.used_percent:.0f}%"
 
 
+NO_KEY_TEXT = "geen sleutel"
+
+
 def _data_cell(status: AgentStatus) -> tuple[str, str]:
+    if status.availability == "no-key":
+        return "--", MUTED
     if status.availability == "error":
         return "ERR", RED
     if status.availability == "stale" and status.source_age is not None:
@@ -312,7 +317,10 @@ def _render_table(
         rows.append(
             _name_cell(status, agent_w)
             + " "
-            + _window_block(status.five_hour, now, first_bar_w, reset_w, gap, label_w)
+            + (DIM + NO_KEY_TEXT[:first_bar_w].center(first_bar_w) + " " * gap
+               + "--".center(reset_w) + RESET
+               if status.availability == "no-key" else
+               _window_block(status.five_hour, now, first_bar_w, reset_w, gap, label_w))
             + " " * block_gap
             + _window_block(status.weekly, now, second_bar_w, reset_w, gap, label_w)
             + " " * block_gap

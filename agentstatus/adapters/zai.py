@@ -62,6 +62,9 @@ LIVE_SECONDS = 60           # a result younger than this is shown as LIVE
 WINDOW_TYPES = ("TOKENS_LIMIT", "CREDIT_LIMIT")
 
 
+NO_KEY = "no Z.ai key in keyring"
+
+
 class ZaiError(Exception):
     """A fixed, key-free error text suitable for the dashboard row."""
 
@@ -108,10 +111,10 @@ def _read_key() -> str:
     except (OSError, subprocess.SubprocessError):
         raise ZaiError("keyring lookup failed") from None
     if completed.returncode != 0:
-        raise ZaiError("no Z.ai key in keyring")
+        raise ZaiError(NO_KEY)
     key = completed.stdout.decode("utf-8", "replace").strip()
     if not key:
-        raise ZaiError("no Z.ai key in keyring")
+        raise ZaiError(NO_KEY)
     return key
 
 
@@ -315,6 +318,7 @@ def poll(env: Env, now: float) -> AgentStatus:
         freshness_kind="none",
         source_age=None,
         last_activity=None,
-        availability="error",
+        # no key on this device (laptop2: the Z.ai key is only on laptop1) is not a failure
+        availability="no-key" if error == NO_KEY else "error",
         detail=error,
     )

@@ -149,7 +149,7 @@ class AgentStatus:
     freshness_kind: str              # "live" | "cache" | "activity" | "none"
     source_age: float | None         # seconds; frozen between data refreshes
     last_activity: float | None      # epoch seconds; ordering key only
-    availability: str                # "ok" | "no-capacity-data" | "stale" | "error"
+    availability: str                # "ok" | "no-capacity-data" | "stale" | "error" | "no-key"
     detail: str | None = None        # short note / error text (not drawn)
     reviewer_rank: int | None = None   # place in the poortwachter's reviewer order (1 = first)
     reviewer_state: str | None = None  # "active" (would review now) | "skipped" | "standby"

@@ -8,7 +8,8 @@ table: automatic detection, one row per agent, ordered by recent activity.
 
 Standard library only. The only network calls are the Z.ai adapter's
 bounded, throttled monitoring requests (see Providers). `~/.codex/auth.json`
-and `~/.claude/.credentials.json` are never touched; the Z.ai API key is read
+and `~/.claude/.credentials.json` are never opened (the Codex adapter only tests
+whether `auth.json` exists, see below); the Z.ai API key is read
 from the GNOME keyring only at request time and is never logged, cached,
 written to disk, or displayed.
 
@@ -135,6 +136,13 @@ after the title, from the last line of the poortwachter's
 `~/.local/state/poortwachter/codex-claude/uitslagen.jsonl`; the 62x7 pane has
 no spare line, so the text is cut at the width.
 
+### Codex on a device where it was never used
+
+The 5h and week limits belong to the account, not the machine. A device where
+Codex is signed in (`~/.codex/auth.json` exists; the file is never opened) but
+has no sessions yet still shows the Codex row, read live from `codex
+app-server` (laptop2).
+
 ### Z.ai (GLM Coding Plan)
 
 The endpoint is the one Z.ai's own coding-plan usage plugin calls. It is not
@@ -147,6 +155,10 @@ part of Z.ai's documented API and may change without notice.
   never travel to another host. Error texts are fixed strings plus at most an
   HTTP status or a short sanitised server message. Z.ai has no read-only or
   scoped keys, so this is the normal API key.
+- **No key on this device** (laptop2: the key is only on laptop1) is not a
+  failure: the row shows a dim `geen sleutel` in the 5h column and `--` as
+  data (availability `no-key`), instead of `ERR`; as a reviewer it counts as
+  skipped ("geen sleutel"). Other errors still show `ERR`.
 - **Windows.** The quota entry with `number` 5 (unit hours) is the 5h
   window, the other one (one week) the weekly window, each with its own
   `percentage` and `nextResetTime`. Responses have used both `TOKENS_LIMIT`

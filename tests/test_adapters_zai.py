@@ -307,6 +307,16 @@ class PollingAndErrorTests(ZaiTestCase):
         status = zai.poll(self.env, NOW)
         self.assertIn("no Z.ai key in keyring", status.detail)
         self.assertEqual(opener.requests, [])
+        # no key on this device is not a failure: its own state, rendered as "geen sleutel"
+        self.assertEqual(status.availability, "no-key")
+        frame = render([status], NOW, 60, NOW + 60, 120)
+        self.assertIn("geen sleutel", frame)
+        self.assertNotIn("ERR", frame)
+
+    def test_other_errors_stay_err(self):
+        self.use_opener(lambda r: http_error(503))
+        status = zai.poll(self.env, NOW)
+        self.assertEqual(status.availability, "error")
 
     def test_stale_window_whose_reset_has_passed_is_dropped(self):
         self.use_opener(route())

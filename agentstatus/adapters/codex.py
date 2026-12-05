@@ -71,7 +71,11 @@ def detect(env: Env) -> Detection:
     installed = bool(shutil.which("codex")) or env.codex_home.is_dir()
     rollouts = _rollout_files(env)
     history = env.codex_home / "history.jsonl"
-    ever_used = bool(rollouts) or (history.is_file() and history.stat().st_size > 0)
+    # signed in counts as used: the 5h and week limits belong to the account, so a device where
+    # Codex is signed in but not used yet (laptop2) still shows them; auth.json is only tested
+    # for existence, never opened
+    ever_used = (bool(rollouts) or (history.is_file() and history.stat().st_size > 0)
+                 or (env.codex_home / "auth.json").exists())
 
     last_activity = combine(
         newest_mtime(iter(rollouts)),

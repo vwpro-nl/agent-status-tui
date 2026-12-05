@@ -133,6 +133,8 @@ def check(key: str, status: AgentStatus | None, env: Env, now: float,
         return True, ""
     if status is None:
         return False, "geen cijfers"
+    if status.availability == "no-key":
+        return False, "geen sleutel"
     if status.availability == "error":
         return False, "cijfers niet leesbaar"
     if key == "ergo":

@@ -25,6 +25,13 @@ class CodexAdapterTests(unittest.TestCase):
         d = codex.detect(self.env)
         self.assertFalse(d.ever_used)
 
+    def test_detect_signed_in_without_sessions_counts_as_used(self):
+        # laptop2: signed in, never used there; the limits belong to the account
+        self.env.codex_home.mkdir(parents=True, exist_ok=True)
+        (self.env.codex_home / "auth.json").write_text("not read")
+        d = codex.detect(self.env)
+        self.assertTrue(d.ever_used)
+
     def test_detect_activity_is_the_newest_of_the_signals(self):
         fx.codex_rollout(self.env, primary_pct=34, secondary_pct=46, now=NOW,
                          event_age=120)          # rollout mtime -> NOW - 120
