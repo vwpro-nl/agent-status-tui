@@ -98,7 +98,7 @@ Claude ⁵ (Max, through `claude -p`, the last reserve). It is read from
 number while off; `[claude] reserve`, default on).
 
 Claude API (the Messages API on the Max plan's monthly API credit) has no row
-of its own and is not drawn in the pane (rank ² is not shown). Its budget is
+of its own (rank ² is not shown); its spend is on the title line (below). Its budget is
 watched from `~/.local/state/claude-api-gebruik.jsonl` (written by the
 poortwachter, one line per review with its `kosten_usd`): `--keuze` gives its
 dollars of the current credit cycle (from the 30th, 00:00 local time) and of
@@ -135,6 +135,15 @@ Who reviewed last and why (`15:12 Codex – Ergo 5u-budget op`) is shown muted
 after the title, from the last line of the poortwachter's
 `~/.local/state/poortwachter/codex-claude/uitslagen.jsonl`; the 62x7 pane has
 no spare line, so the text is cut at the width.
+
+The same line ends, right-aligned, with the Claude API spend of the current
+credit cycle against its budget in whole dollars, `API $12/90`: green, orange
+from 80 % of the cycle budget, red when the day budget is spent today or the
+cycle budget is spent. Budgets: `claude_api_maand_usd` and `claude_api_dag_usd`
+in the `[budget]` section of the poortwachter's `config.toml` (defaults 90 and
+5). Without a readable log it shows a grey `API ?`. The API part is never cut:
+the title and the review text give way, cut with `…`, keeping at least two
+free columns before it.
 
 ### Codex on a device where it was never used
 

@@ -53,11 +53,11 @@ def paint(frame: str) -> str:
     return "".join(out)
 
 
-def _build_frame(agents, now, interval, next_refresh_at, review=None) -> str:
+def _build_frame(agents, now, interval, next_refresh_at, review=None, api=None) -> str:
     size = shutil.get_terminal_size((80, 24))
     return render_frame(
         agents, now, interval, next_refresh_at,
-        max(1, size.columns), max(1, size.lines), review,
+        max(1, size.columns), max(1, size.lines), review, api,
     )
 
 
@@ -146,12 +146,13 @@ def main(argv: list[str] | None = None) -> int:
         now = time.time()
         agents = collect(env, now, None)
         review = last_review(env)
+        api = claude_api.header(env, now)
         previous = {s.key: s for s in agents}
         next_refresh_at = now + interval
 
         while running:
             now = time.time()
-            frame = _build_frame(agents, now, args.interval, next_refresh_at, review)
+            frame = _build_frame(agents, now, args.interval, next_refresh_at, review, api)
             if interactive:
                 sys.stdout.write(paint(frame))
             else:
@@ -169,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
                 now = time.time()
                 agents = collect(env, now, previous)
                 review = last_review(env)
+                api = claude_api.header(env, now)
                 previous = {s.key: s for s in agents} or previous
                 next_refresh_at = now + interval
     finally:

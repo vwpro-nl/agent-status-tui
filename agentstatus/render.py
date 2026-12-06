@@ -344,6 +344,27 @@ def _render_text(agents, now):
     return header, rows
 
 
+API_COLOURS = {"ok": GREEN, "warn": ORANGE, "op": RED, "unknown": MUTED}
+API_GAP = 2     # columns kept free between the title text and the API part
+
+
+def _title_line(title: str, api: tuple[str, str] | None, width: int, centre_w: int,
+                centred: bool) -> str:
+    """The title line. Without ``api``: as before. With it, the API part is
+    right-aligned at ``width`` and never cut; the title text on the left is cut
+    with an ellipsis so at least :data:`API_GAP` columns stay free before it."""
+    if api is None:
+        return _center(title, centre_w) if centred else title
+    text, level = api
+    part = API_COLOURS.get(level, MUTED) + text + RESET
+    room = width - visible_len(text) - API_GAP
+    if room <= 0:
+        return " " * max(0, width - visible_len(text)) + part
+    left = _center(title, min(centre_w, room)) if centred else title
+    left = clip(left, room)
+    return left + " " * (width - visible_len(left) - visible_len(text)) + part
+
+
 def render(
     agents: list[AgentStatus],
     now: float,
@@ -351,10 +372,13 @@ def render(
     next_refresh_at: float,
     width: int,
     review: str | None = None,
+    api: tuple[str, str] | None = None,
 ) -> str:
     """``review``: who reviewed last and why (``15:12 Z.ai – Ergo 5u-budget
     op``), shown muted after the title, cut at the width: the 62x7 pane has
-    no spare line for it."""
+    no spare line for it. ``api``: ``(text, level)`` from
+    :func:`claude_api.header`, right-aligned on the same line (never cut; the
+    title and review give way)."""
     content_w = max(16, width)
 
     full, compact = _fitted(agents, FULL_GEOMETRY), _fitted(agents, COMPACT_GEOMETRY)
@@ -394,8 +418,7 @@ def render(
     title = BOLD + CYAN + TITLE + RESET
     if review:
         title += "  " + MUTED + review + RESET
-    else:
-        title = _center(title, centre_w)
+    title = _title_line(title, api, width, centre_w, centred=not review)
     lines = [
         title,
         *body,
@@ -412,12 +435,13 @@ def render_frame(
     width: int,
     height: int,
     review: str | None = None,
+    api: tuple[str, str] | None = None,
 ) -> str:
     """Render within the real terminal rectangle with one-cell side margins."""
     if width < 3 or height < 1:
         return ""
     inner_width = width - 2
-    lines = render(agents, now, interval, next_refresh_at, inner_width, review).splitlines()
+    lines = render(agents, now, interval, next_refresh_at, inner_width, review, api).splitlines()
     if len(lines) > height:
         if height == 1:
             lines = [BOLD + CYAN + TITLE + RESET]

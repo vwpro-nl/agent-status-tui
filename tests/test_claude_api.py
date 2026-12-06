@@ -115,3 +115,94 @@ class BudgetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HeaderTests(unittest.TestCase):
+    """The pane's title line: ``API $<spent>/<budget>`` right-aligned, coloured by the budgets."""
+
+    REVIEW = "23:26 Codex – Ergo 5u-budget op, Claude API dagbudget op, langere uitleg"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.log, self.conf = root / "claude-api-gebruik.jsonl", root / "config.toml"
+        self.env = dataclasses.replace(make_env(root), claude_api_usage=self.log, poortwachter_config=self.conf)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, *lines):
+        self.log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+    def test_whole_dollars_and_levels(self):
+        self.write({"tijd": ts(2026, 12, 1, 8), "kosten_usd": 11.5})
+        self.assertEqual(claude_api.header(self.env, NOW), ("API $12/90", "ok"))
+        self.write({"tijd": ts(2026, 12, 1, 8), "kosten_usd": 72.0})          # 80 % of 90
+        self.assertEqual(claude_api.header(self.env, NOW), ("API $72/90", "warn"))
+        self.write({"tijd": ts(2026, 12, 1, 8), "kosten_usd": 90.2})
+        self.assertEqual(claude_api.header(self.env, NOW), ("API $90/90", "op"))
+        self.write({"tijd": ts(2026, 12, 1, 8), "kosten_usd": 3}, {"tijd": ts(2026, 12, 4, 7), "kosten_usd": 5.0})
+        self.assertEqual(claude_api.header(self.env, NOW), ("API $8/90", "op"))   # day budget spent today
+        self.write({"tijd": ts(2026, 12, 3, 7), "kosten_usd": 5.0})               # yesterday's day: no matter
+        self.assertEqual(claude_api.header(self.env, NOW), ("API $5/90", "ok"))
+        self.write({"tijd": ts(2026, 11, 29, 7), "kosten_usd": 80.0})             # the previous cycle
+        self.assertEqual(claude_api.header(self.env, NOW), ("API $0/90", "ok"))
+
+    def test_budget_from_the_poortwachter_config(self):
+        self.conf.write_text("[budget]\nclaude_api_maand_usd = 120\nclaude_api_dag_usd = 2\n")
+        self.write({"tijd": ts(2026, 12, 4, 8), "kosten_usd": 1.0})
+        self.assertEqual(claude_api.header(self.env, NOW), ("API $1/120", "ok"))
+        self.write({"tijd": ts(2026, 12, 4, 8), "kosten_usd": 2.0})
+        self.assertEqual(claude_api.header(self.env, NOW), ("API $2/120", "op"))
+
+    def test_missing_or_unreadable_log_is_unknown(self):
+        self.assertEqual(claude_api.header(self.env, NOW), ("API ?", "unknown"))
+        self.log.write_text("kapot\nook kapot\n")
+        self.assertEqual(claude_api.header(self.env, NOW), ("API ?", "unknown"))
+        self.log.write_text("")
+        self.assertEqual(claude_api.header(self.env, NOW), ("API $0/90", "ok"))   # empty: nothing spent yet
+        self.log.unlink(); self.log.mkdir()
+        self.assertEqual(claude_api.header(self.env, NOW), ("API ?", "unknown"))
+        env = dataclasses.replace(self.env, claude_api_usage=None)
+        self.assertEqual(claude_api.header(env, NOW), ("API ?", "unknown"))
+
+    def frame(self, width, review, api):
+        rows = [row("codex", "CODEX", 30, 10), row("claude", "CLAUDE", 10, 20)]
+        return render_frame(rows, NOW, 60, NOW + 30, width, 7, review, api)
+
+    def test_title_line_at_the_pane_width_and_ten_narrower(self):
+        from agentstatus.model import GREEN, MUTED, ORANGE, RED
+        for width in (62, 52):
+            for review in (None, "23:26 Codex", self.REVIEW):
+                with self.subTest(width=width, review=review):
+                    out = self.frame(width, review, ("API $12/90", "ok"))
+                    first = strip_ansi(out.splitlines()[0])
+                    inner = first[1:-1]                       # one-cell side margins
+                    self.assertEqual(len(first), width)
+                    self.assertTrue(inner.endswith("API $12/90"), inner)
+                    left = inner[: -len("API $12/90")]
+                    self.assertTrue(left.endswith("  "), repr(left))   # at least 2 free columns
+                    self.assertIn("AGENT", left)
+                    if review == self.REVIEW:
+                        self.assertIn("…", left)
+                    self.assertEqual(len(out.splitlines()), len(self.frame(width, review, None).splitlines()))   # no extra line
+        for level, colour in (("ok", GREEN), ("warn", ORANGE), ("op", RED), ("unknown", MUTED)):
+            text = "API ?" if level == "unknown" else "API $1/90"
+            self.assertIn(colour + text, self.frame(62, "23:26 Codex", (text, level)).splitlines()[0])
+
+    def test_api_part_is_never_cut(self):
+        for width in (24, 16, 13):
+            first = strip_ansi(self.frame(width, self.REVIEW, ("API $100/100", "op")).splitlines()[0])
+            self.assertTrue(first.rstrip().endswith("API $100/100") or width - 2 < len("API $100/100"), (width, first))
+        first = strip_ansi(self.frame(14, None, ("API $100/100", "op")).splitlines()[0])
+        self.assertIn("API $100/100", first)
+
+    def test_cli_frame_passes_it_through(self):
+        from unittest import mock
+
+        from agentstatus import cli
+        with mock.patch.object(cli.shutil, "get_terminal_size", return_value=os.terminal_size((62, 7))):
+            out = cli._build_frame([row("codex", "CODEX", 30, 10)], NOW, 60, NOW + 30, "23:26 Codex",
+                                   ("API $3/90", "ok"))
+        self.assertTrue(strip_ansi(out.splitlines()[0]).rstrip().endswith("API $3/90"))
+
