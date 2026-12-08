@@ -67,6 +67,12 @@ disturbed.
 | **Z.ai** | `GET https://api.z.ai/api/monitor/usage/quota/limit` (5h + weekly windows), key from the GNOME keyring | yes, at most every 5 min | none (no local evidence; the row sorts after the others) |
 | **Ergo** | `~/.local/state/ergo-gebruik.jsonl` (one line per poortwachter review and per `opencode-ergo` call): spend against a budget | yes, every refresh | the newest line's time |
 
+Claude's snapshot can be older than a reset: a window whose reset has passed
+since then counts as reset, 0 % used. The 5-hour one is then `ready` (it
+starts again at the next use); the weekly one moves on by whole weeks. Before
+2026-12-08 such a window was dropped, and the poortwachter read "cijfers
+onbekend" right after every 5-hour reset and skipped its assessor.
+
 ### Ergo (Amazon Ergo on Bedrock)
 
 Ergo is pay per token and has no quota surface, so its row is a spending

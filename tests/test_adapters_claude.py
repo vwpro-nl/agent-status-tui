@@ -50,12 +50,25 @@ class ClaudeAdapterTests(unittest.TestCase):
 
         self.assertEqual(time_budget(status.five_hour, NOW)[0], "ready")
 
-    def test_expired_window_is_dropped(self):
+    def test_expired_window_counts_as_reset(self):
+        # the 5h reset passed after the snapshot: 0 %, ready (not "unknown"),
+        # so the poortwachter does not skip the assessor right after a reset
         fx.claude_omarchy(self.env, fetched_at=NOW - 60, now=NOW, five_left=-3600,
                           week_left=52 * 3600)
         status = claude.poll(self.env, NOW)
-        self.assertIsNone(status.five_hour)      # 5h reset already passed -> dropped
+        self.assertEqual(status.five_hour.used_percent, 0.0)
+        self.assertIsNone(status.five_hour.resets_at)
         self.assertIsNotNone(status.weekly)
+        from agentstatus.model import time_budget
+
+        self.assertEqual(time_budget(status.five_hour, NOW)[0], "ready")
+
+    def test_expired_week_moves_on_by_whole_weeks(self):
+        fx.claude_omarchy(self.env, fetched_at=NOW - 60, now=NOW, five_left=3600,
+                          week_left=-3600)
+        status = claude.poll(self.env, NOW)
+        self.assertEqual(status.weekly.used_percent, 0.0)
+        self.assertAlmostEqual(status.weekly.resets_at, NOW - 3600 + 7 * 24 * 3600, delta=2)
 
     def test_no_capacity_source_is_not_a_crash(self):
         status = claude.poll(self.env, NOW)

@@ -13,6 +13,7 @@ move for reasons unrelated to the user.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from ..model import FIVE_HOUR_MINUTES, WEEK_MINUTES, AgentStatus, Detection, Window
@@ -104,6 +105,24 @@ def _read_claude_json(env: Env) -> dict[str, Any] | None:
     return cached
 
 
+def _after_reset(used: float, resets_at: float | None, minutes: int,
+                 now: float) -> tuple[float, float | None]:
+    """A window whose reset has passed since the snapshot was taken has
+    reset: 0 % used.  The 5-hour window only starts again at the next use,
+    so its reset is unknown (None: "ready", as a fresh 0 % window); the
+    weekly one runs on a fixed schedule and moves on by whole weeks.
+    Dropping the window (as before 2026-12-08) made the poortwachter read
+    "cijfers onbekend" just after every 5-hour reset, until the cache was
+    refreshed, and skip the assessor.  The age limit on the snapshot itself
+    still applies."""
+    if resets_at is None or resets_at > now:
+        return used, resets_at
+    if minutes != WEEK_MINUTES:
+        return 0.0, None
+    span = minutes * 60
+    return 0.0, resets_at + span * math.ceil((now - resets_at + 1e-9) / span)
+
+
 def _normalize_omarchy(data: dict[str, Any], now: float) -> dict[str, Window]:
     windows: dict[str, Window] = {}
     for entry in data.get("limits", []):
@@ -121,11 +140,11 @@ def _normalize_omarchy(data: dict[str, Any], now: float) -> dict[str, Window]:
         percent = entry.get("percent")
         if not isinstance(percent, (int, float)):
             continue
-        resets_at = parse_iso(entry.get("resetsAt"))
-        if resets_at is not None and resets_at <= now:  # expired -> drop
-            continue
+        used, resets_at = _after_reset(
+            max(0.0, min(100.0, float(percent) * 100)),
+            parse_iso(entry.get("resetsAt")), minutes, now)
         windows[kind] = Window(
-            used_percent=max(0.0, min(100.0, float(percent) * 100)),
+            used_percent=used,
             resets_at=resets_at,
             nominal_minutes=minutes,
         )
@@ -147,11 +166,11 @@ def _normalize_claude_json(cached: dict[str, Any], now: float) -> dict[str, Wind
         used = entry.get("utilization")
         if not isinstance(used, (int, float)):
             continue
-        resets_at = parse_iso(entry.get("resets_at"))
-        if resets_at is not None and resets_at <= now:  # expired -> drop
-            continue
+        used_pct, resets_at = _after_reset(
+            max(0.0, min(100.0, float(used))),
+            parse_iso(entry.get("resets_at")), minutes, now)
         windows[kind] = Window(
-            used_percent=max(0.0, min(100.0, float(used))),
+            used_percent=used_pct,
             resets_at=resets_at,
             nominal_minutes=minutes,
         )
